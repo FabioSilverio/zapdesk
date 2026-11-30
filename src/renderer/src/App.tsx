@@ -46,14 +46,26 @@ function Toast() {
   const t = useStore((s) => s.toast)
   useEffect(() => {
     if (!t) return
-    const id = setTimeout(() => setState({ toast: undefined }), 2600)
+    const id = setTimeout(() => setState({ toast: undefined }), t.action ? 4800 : 2600)
     return () => clearTimeout(id)
   }, [t])
   return (
     <AnimatePresence>
       {t && (
         <motion.div key={t.id} className="toast" initial={{ opacity: 0, y: 12, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8 }} transition={{ type: 'spring', stiffness: 500, damping: 34 }}>
-          {t.text}
+          <span>{t.text}</span>
+          {t.action && (
+            <button
+              type="button"
+              className="toast-act"
+              onClick={() => {
+                t.action?.onClick()
+                setState({ toast: undefined })
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
         </motion.div>
       )}
     </AnimatePresence>

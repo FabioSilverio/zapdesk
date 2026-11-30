@@ -246,3 +246,8 @@ export const PollIcon = (p: P) => (
     <path d="M5 20V10M12 20V4M19 20v-7" />
   </svg>
 )
+export const FolderIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3.5 7A2 2 0 0 1 5.5 5H9l2 2.2h7.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z" />
+  </svg>
+)

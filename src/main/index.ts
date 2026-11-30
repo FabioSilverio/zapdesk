@@ -996,6 +996,83 @@ function registerIpc() {
     }
     await shell.openPath(target)
   })
+  ipcMain.handle('saveMedia', async (_e, chatId: string, msgId: string, opts?: { ask?: boolean; ts?: number }): Promise<string | null> => {
+    const owner = wa
+    const ownerStore = store
+    const src = await owner.media(chatId, msgId)
+    const chatLabel = cleanFsName(owner.chatName(ownerStore.chats.get(chatId) ?? { id: chatId, ts: 0, unread: 0 }), 'Conversa')
+    const baseDir = path.join(app.getPath('downloads'), 'Zapdesk', chatLabel)
+    const fileName = buildMediaFileName(owner, chatId, msgId, src, opts?.ts)
+    if (opts?.ask) {
+      fs.mkdirSync(baseDir, { recursive: true })
+      const ext = path.extname(fileName).slice(1).toLowerCase()
+      const r = await dialog.showSaveDialog(win!, {
+        title: 'Salvar mídia',
+        defaultPath: path.join(baseDir, fileName),
+        filters: ext ? [{ name: ext.toUpperCase(), extensions: [ext] }, { name: 'Todos os arquivos', extensions: ['*'] }] : undefined
+      })
+      if (r.canceled || !r.filePath) return null
+      fs.mkdirSync(path.dirname(r.filePath), { recursive: true })
+      fs.copyFileSync(src, r.filePath)
+      stampFileTime(r.filePath, opts?.ts)
+      return r.filePath
+    }
+    return copyMediaUnique(src, baseDir, fileName, opts?.ts)
+  })
+  ipcMain.handle(
+    'saveMediaBatch',
+    async (_e, chatId: string, items: { id: string; ts?: number }[], opts?: { askFolder?: boolean }): Promise<{ dir: string; saved: number; failed: number } | null> => {
+      if (!items.length) return null
+      const owner = wa
+      const ownerStore = store
+      const chatLabel = cleanFsName(owner.chatName(ownerStore.chats.get(chatId) ?? { id: chatId, ts: 0, unread: 0 }), 'Conversa')
+      let targetDir = path.join(app.getPath('downloads'), 'Zapdesk', chatLabel)
+      if (opts?.askFolder) {
+        const r = await dialog.showOpenDialog(win!, {
+          title: 'Escolher pasta pra salvar as fotos',
+          buttonLabel: 'Salvar aqui',
+          defaultPath: fs.existsSync(targetDir) ? targetDir : app.getPath('downloads'),
+          properties: ['openDirectory', 'createDirectory']
+        })
+        if (r.canceled || !r.filePaths[0]) return null
+        targetDir = r.filePaths[0]
+      }
+      fs.mkdirSync(targetDir, { recursive: true })
+      const ordered = items.slice().sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0))
+      const total = ordered.length
+      let done = 0
+      let saved = 0
+      let failed = 0
+      let cursor = 0
+      send({ type: 'batchSave', chatId, done: 0, total })
+      const worker = async () => {
+        while (cursor < ordered.length) {
+          const it = ordered[cursor++]
+          try {
+            const src = await owner.media(chatId, it.id)
+            const name = buildMediaFileName(owner, chatId, it.id, src, it.ts)
+            copyMediaUnique(src, targetDir, name, it.ts)
+            saved++
+          } catch (err) {
+            failed++
+            log('saveMediaBatch', err)
+          } finally {
+            done++
+            send({ type: 'batchSave', chatId, done, total })
+          }
+        }
+      }
+      await Promise.all([worker(), worker(), worker()])
+      return { dir: targetDir, saved, failed }
+    }
+  )
+  ipcMain.on('revealPath', (_e, targetPath: string) => {
+    try {
+      if (!targetPath || !fs.existsSync(targetPath)) return
+      if (fs.statSync(targetPath).isDirectory()) void shell.openPath(targetPath)
+      else shell.showItemInFolder(targetPath)
+    } catch {}
+  })
   ipcMain.on('chrome', (_e, bg: string, symbol: string, glass?: boolean, scheme?: 'dark' | 'light') => {
     if (!win || win.isDestroyed()) return
     // the acrylic tint follows the app theme, not Windows' light/dark setting (keeps text readable)
@@ -1013,6 +1090,114 @@ function registerIpc() {
       win.setOverlayIcon(dataUrl ? nativeImage.createFromDataURL(dataUrl) : null, count ? `${count} não lidas` : '')
     updateTray()
   })
+}
+
+function cleanFsName(raw: string, fallback = 'Conversa') {
+  const s = (raw || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '')
+    .slice(0, 64)
+  return s || fallback
+}
+
+function stampName(ts?: number) {
+  const d = ts && ts > 0 ? new Date(ts) : new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`
+}
+
+function extFromMime(mime?: string) {
+  if (!mime) return ''
+  const m = mime.split(';')[0].trim().toLowerCase()
+  const map: Record<string, string> = {
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/png': '.png',
+    'image/webp': '.webp',
+    'image/gif': '.gif',
+    'video/mp4': '.mp4',
+    'video/quicktime': '.mov',
+    'video/webm': '.webm',
+    'audio/ogg': '.ogg',
+    'audio/mpeg': '.mp3',
+    'audio/mp4': '.m4a',
+    'audio/wav': '.wav',
+    'application/pdf': '.pdf'
+  }
+  return map[m] ?? ''
+}
+
+function buildMediaFileName(owner: ChatService, chatId: string, msgId: string, srcFile: string, ts?: number) {
+  const orig = owner.fileNameOf(chatId, msgId)
+  if (orig) {
+    const ext = path.extname(orig)
+    const stem = cleanFsName(ext ? orig.slice(0, -ext.length) : orig, 'Arquivo')
+    return stem + (ext || path.extname(srcFile) || '')
+  }
+  const mime = owner.mimeOf(chatId, msgId) ?? ''
+  let ext = path.extname(srcFile).toLowerCase()
+  if (!ext || ext === '.bin') ext = extFromMime(mime) || '.jpg'
+  const prefix = mime.startsWith('video/') ? 'Video' : mime.startsWith('audio/') ? 'Audio' : mime === 'image/webp' ? 'Imagem' : 'Foto'
+  return `${prefix} - ${stampName(ts)}${ext}`
+}
+
+function sameStoredFile(a: string, b: string) {
+  try {
+    const sa = fs.statSync(a)
+    const sb = fs.statSync(b)
+    if (sa.size !== sb.size) return false
+    if (sa.size === 0) return true
+    const chunk = Math.min(4096, sa.size)
+    const ba = Buffer.alloc(chunk)
+    const bb = Buffer.alloc(chunk)
+    const fa = fs.openSync(a, 'r')
+    const fb = fs.openSync(b, 'r')
+    try {
+      fs.readSync(fa, ba, 0, chunk, 0)
+      fs.readSync(fb, bb, 0, chunk, 0)
+      if (!ba.equals(bb)) return false
+      if (sa.size > chunk) {
+        fs.readSync(fa, ba, 0, chunk, sa.size - chunk)
+        fs.readSync(fb, bb, 0, chunk, sb.size - chunk)
+        if (!ba.equals(bb)) return false
+      }
+      return true
+    } finally {
+      fs.closeSync(fa)
+      fs.closeSync(fb)
+    }
+  } catch {
+    return false
+  }
+}
+
+function stampFileTime(filePath: string, ts?: number) {
+  if (!ts || ts <= 0) return
+  try {
+    const d = new Date(ts)
+    fs.utimesSync(filePath, d, d)
+  } catch {}
+}
+
+function copyMediaUnique(src: string, dir: string, fileName: string, ts?: number): string {
+  fs.mkdirSync(dir, { recursive: true })
+  const ext = path.extname(fileName)
+  const stem = ext ? fileName.slice(0, -ext.length) : fileName
+  for (let i = 1; i < 5000; i++) {
+    const cand = path.join(dir, i === 1 ? fileName : `${stem} (${i})${ext}`)
+    if (!fs.existsSync(cand)) {
+      fs.copyFileSync(src, cand)
+      stampFileTime(cand, ts)
+      return cand
+    }
+    if (sameStoredFile(src, cand)) return cand
+  }
+  const fallback = path.join(dir, `${stem}-${Date.now()}${ext}`)
+  fs.copyFileSync(src, fallback)
+  stampFileTime(fallback, ts)
+  return fallback
 }
 
 function mimeFromName(p: string) {

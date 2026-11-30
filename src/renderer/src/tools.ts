@@ -1,4 +1,6 @@
+import type { UiMessage } from '@shared/types'
 import { askText } from './components/overlays'
+import { toast, zap } from './state'
 
 const at = (d: Date, h: number, m = 0) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m).getTime()
 
@@ -37,4 +39,40 @@ export function fmtWhen(ts: number) {
   const today = new Date()
   if (d.toDateString() === today.toDateString()) return 'hoje ' + fmtTime.format(ts)
   return fmt.format(ts)
+}
+
+/** saves a single photo/video/file to Downloads\Zapdesk\<Chat> (or Save As dialog when ask=true) */
+export async function saveMediaOne(m: Pick<UiMessage, 'chatId' | 'id' | 'ts' | 'kind'>, ask = false): Promise<boolean> {
+  try {
+    const saved = await zap.saveMedia(m.chatId, m.id, { ask, ts: m.ts })
+    if (!saved) return false
+    const what = m.kind === 'image' ? 'Foto salva' : m.kind === 'video' ? 'Vídeo salvo' : 'Arquivo salvo'
+    toast(what + ' ✓', { label: 'Mostrar na pasta', onClick: () => zap.revealPath(saved) })
+    return true
+  } catch (e: any) {
+    toast(String(e?.message ?? 'Não consegui salvar').replace(/^Error invoking remote method '\w+': (Error: )?/, ''))
+    return false
+  }
+}
+
+/** batch-downloads photos/media into Downloads\Zapdesk\<Chat> (or user-chosen folder when askFolder=true) */
+export async function saveMediaMany(chatId: string, items: { id: string; ts?: number }[], askFolder = false): Promise<boolean> {
+  if (!items.length) return false
+  try {
+    const res = await zap.saveMediaBatch(chatId, items, { askFolder })
+    if (!res) return false
+    if (!res.saved) {
+      toast('Não deu pra baixar essas mídias agora')
+      return false
+    }
+    const label =
+      res.saved === 1
+        ? '1 arquivo salvo ✓'
+        : `${res.saved} arquivos salvos${res.failed ? ` (${res.failed} falharam)` : ''} ✓`
+    toast(label, { label: 'Abrir pasta', onClick: () => zap.revealPath(res.dir) })
+    return true
+  } catch (e: any) {
+    toast(String(e?.message ?? 'Falhou ao baixar em lote').replace(/^Error invoking remote method '\w+': (Error: )?/, ''))
+    return false
+  }
 }

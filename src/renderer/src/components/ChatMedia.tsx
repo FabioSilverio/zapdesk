@@ -5,9 +5,11 @@ import { loadOlder, toast, useStore, zap } from '../state'
 import { duration } from '../format'
 import { hostOf, linkMenu, prettyUrl, useLinkMeta } from './Links'
 import { grabPoster, grabbedPoster, posterUrl } from '../posters'
-import { Back, Chevron, Copy, Doc, DownloadIcon, LinkIcon, PhotoIcon, Play, Search, X } from './icons'
+import { saveMediaMany, saveMediaOne } from '../tools'
+import { Back, Check, Chevron, Copy, Doc, DownloadIcon, FolderIcon, LinkIcon, PhotoIcon, Play, Search, X } from './icons'
 
 type Tab = 'media' | 'links' | 'docs'
+type MediaFilter = 'all' | 'inPhotos' | 'photos' | 'videos'
 
 const mediaUrl = (m: UiMessage) => `zap://media/${encodeURIComponent(m.chatId)}/${encodeURIComponent(m.id)}`
 const monthFmt = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' })
@@ -52,12 +54,27 @@ const tileIO =
       )
     : null
 
-const MediaTile = memo(function MediaTile({ m, onOpen }: { m: UiMessage; onOpen: (m: UiMessage) => void }) {
+const MediaTile = memo(function MediaTile({
+  m,
+  selecting,
+  selected,
+  onOpen,
+  onToggle
+}: {
+  m: UiMessage
+  selecting: boolean
+  selected: boolean
+  onOpen: (m: UiMessage) => void
+  onToggle: (m: UiMessage, shift: boolean) => void
+}) {
   const isVideo = m.kind === 'video'
   const tg = m.chatId.startsWith('tg:')
   const [src, setSrc] = useState<string | null>(() => (isVideo ? (m.poster || tg ? posterUrl(m) : (grabbedPoster(m) ?? null)) : mediaUrl(m)))
   const [ok, setOk] = useState(false)
+  const [saved, setSaved] = useState(false)
   const grabbed = useRef(false)
+  const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(savedTimer.current), [])
 
   const ref = useCallback(
     (el: HTMLButtonElement | null) => {
@@ -86,15 +103,31 @@ const MediaTile = memo(function MediaTile({ m, onOpen }: { m: UiMessage; onOpen:
     [m.chatId, m.id, isVideo, src]
   )
 
+  const quickSave = async (ask: boolean) => {
+    const did = await saveMediaOne(m, ask)
+    if (did) {
+      setSaved(true)
+      clearTimeout(savedTimer.current)
+      savedTimer.current = setTimeout(() => setSaved(false), 1600)
+    }
+  }
+
   return (
     <button
       ref={ref}
       type="button"
-      className="media-tile"
+      className={'media-tile' + (selected ? ' selected' : '') + (selecting ? ' selecting' : '')}
       style={{ backgroundImage: m.thumb ? `url(${m.thumb})` : undefined }}
       title={[m.fromMe ? 'Você' : m.senderName, m.ts ? dateFmt.format(m.ts) : '', m.text].filter(Boolean).join(' · ')}
       onPointerEnter={() => isVideo && m.hasMedia && zap.prefetch(m.chatId, m.id, true)}
-      onClick={() => onOpen(m)}
+      onClick={(e) => {
+        if (selecting || e.shiftKey || e.ctrlKey || e.metaKey) onToggle(m, e.shiftKey)
+        else onOpen(m)
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        void quickSave(true)
+      }}
     >
       {src && (
         <img
@@ -116,6 +149,37 @@ const MediaTile = memo(function MediaTile({ m, onOpen }: { m: UiMessage; onOpen:
             }
           }}
         />
+      )}
+      <span
+        role="checkbox"
+        aria-checked={selected}
+        className={'tile-check' + (selected ? ' on' : '')}
+        title="Selecionar pra baixar em lote (Shift+clique seleciona intervalo)"
+        onClick={(e) => {
+          e.stopPropagation()
+          onToggle(m, e.shiftKey)
+        }}
+      >
+        {selected && <Check size={11} strokeWidth={2.6} />}
+      </span>
+      {!selecting && (
+        <span
+          role="button"
+          tabIndex={-1}
+          className={'tile-dl' + (saved ? ' done' : '')}
+          title="Baixar · botão direito: Salvar como…"
+          onClick={(e) => {
+            e.stopPropagation()
+            void quickSave(false)
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            void quickSave(true)
+          }}
+        >
+          {saved ? <Check size={12} strokeWidth={2.5} /> : <DownloadIcon size={12} />}
+        </span>
       )}
       {isVideo && (
         <span className="tile-video-badge">
@@ -176,7 +240,7 @@ async function copyImg(m: UiMessage) {
   }
 }
 
-function GalleryLightbox({ list, index, onChange, onClose }: { list: UiMessage[]; index: number; onChange: (i: number) => void; onClose: () => void }) {
+export function GalleryLightbox({ list, index, onChange, onClose }: { list: UiMessage[]; index: number; onChange: (i: number) => void; onClose: () => void }) {
   const m = list[index]
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -184,6 +248,10 @@ function GalleryLightbox({ list, index, onChange, onClose }: { list: UiMessage[]
         e.preventDefault()
         e.stopPropagation()
         onClose()
+      } else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S') && m) {
+        e.preventDefault()
+        e.stopPropagation()
+        void saveMediaOne(m, e.shiftKey)
       } else if (e.key === 'ArrowLeft' && index > 0) {
         e.preventDefault()
         onChange(index - 1)
@@ -194,7 +262,7 @@ function GalleryLightbox({ list, index, onChange, onClose }: { list: UiMessage[]
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [index, list.length, onChange, onClose])
+  }, [index, list.length, m, onChange, onClose])
 
   if (!m) return null
   const who = m.fromMe ? 'Você' : m.senderName || ''
@@ -218,10 +286,26 @@ function GalleryLightbox({ list, index, onChange, onClose }: { list: UiMessage[]
           <button
             type="button"
             className="icon-btn"
-            title="Abrir / salvar"
-            onClick={() => void zap.openMedia(m.chatId, m.id).catch(() => toast('Não consegui abrir a mídia'))}
+            title="Baixar em Downloads\Zapdesk (Ctrl+S)"
+            onClick={() => void saveMediaOne(m, false)}
           >
             <DownloadIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Salvar como… (Ctrl+Shift+S)"
+            onClick={() => void saveMediaOne(m, true)}
+          >
+            <FolderIcon size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Abrir externo"
+            onClick={() => void zap.openMedia(m.chatId, m.id).catch(() => toast('Não consegui abrir a mídia'))}
+          >
+            <Doc size={15} />
           </button>
           <button type="button" className="icon-btn" title="Fechar (Esc)" onClick={onClose}>
             <X size={17} />
@@ -233,7 +317,7 @@ function GalleryLightbox({ list, index, onChange, onClose }: { list: UiMessage[]
         <button
           type="button"
           className="gallery-nav prev"
-          title="Mais recente (←)"
+          title="Anterior (←)"
           onClick={(e) => {
             e.stopPropagation()
             onChange(index - 1)
@@ -246,7 +330,7 @@ function GalleryLightbox({ list, index, onChange, onClose }: { list: UiMessage[]
         <button
           type="button"
           className="gallery-nav next"
-          title="Mais antiga (→)"
+          title="Próxima (→)"
           onClick={(e) => {
             e.stopPropagation()
             onChange(index + 1)
@@ -283,12 +367,17 @@ function GalleryLightbox({ list, index, onChange, onClose }: { list: UiMessage[]
 
 export function ChatMedia({ chat, onClose }: { chat: UiChat; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('media')
+  const [filter, setFilter] = useState<MediaFilter>('all')
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const lastPickedRef = useRef<string | null>(null)
   const [data, setData] = useState<SharedItems | null>(null)
   const [q, setQ] = useState('')
   const [limit, setLimit] = useState(90)
   const [viewer, setViewer] = useState<number | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const thread = useStore((s) => s.threads[chat.id])
+  const batchBusy = useStore((s) => (s.batchSave?.chatId === chat.id ? s.batchSave : undefined))
   const msgCount = thread?.list.length ?? 0
 
   const reload = useCallback(() => {
@@ -301,6 +390,10 @@ export function ChatMedia({ chat, onClose }: { chat: UiChat; onClose: () => void
   useEffect(() => {
     setData(null)
     setQ('')
+    setFilter('all')
+    setSelecting(false)
+    setSelected(new Set())
+    lastPickedRef.current = null
     setLimit(90)
     setViewer(null)
     reload()
@@ -311,24 +404,86 @@ export function ChatMedia({ chat, onClose }: { chat: UiChat; onClose: () => void
     if (msgCount > 0) reload()
   }, [msgCount, reload])
 
-  // Escape closes the drawer (when the gallery lightbox isn't open)
+  // Escape leaves selection mode first, then closes the drawer (when the gallery lightbox isn't open)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && viewer === null && !document.querySelector('.menu, .dialog, .scrim')) {
         e.preventDefault()
-        onClose()
+        if (selecting) {
+          setSelecting(false)
+          setSelected(new Set())
+        } else {
+          onClose()
+        }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [viewer, onClose])
+  }, [viewer, selecting, onClose])
 
   const term = q.trim().toLowerCase()
   const filteredMedia = useMemo(() => {
-    const list = data?.media ?? []
+    let list = data?.media ?? []
+    if (filter === 'inPhotos') list = list.filter((m) => !m.fromMe && m.kind === 'image')
+    else if (filter === 'photos') list = list.filter((m) => m.kind === 'image')
+    else if (filter === 'videos') list = list.filter((m) => m.kind === 'video')
     if (!term) return list
     return list.filter((m) => (m.text ?? '').toLowerCase().includes(term) || (m.senderName ?? '').toLowerCase().includes(term))
-  }, [data?.media, term])
+  }, [data?.media, filter, term])
+
+  const toggleItem = useCallback(
+    (m: UiMessage, shift: boolean) => {
+      setSelecting(true)
+      setSelected((prev) => {
+        const next = new Set(prev)
+        const targetOn = !next.has(m.id)
+        if (shift && lastPickedRef.current) {
+          const a = filteredMedia.findIndex((x) => x.id === lastPickedRef.current)
+          const b = filteredMedia.findIndex((x) => x.id === m.id)
+          if (a >= 0 && b >= 0) {
+            const [lo, hi] = a < b ? [a, b] : [b, a]
+            for (let i = lo; i <= hi; i++) {
+              if (targetOn) next.add(filteredMedia[i].id)
+              else next.delete(filteredMedia[i].id)
+            }
+            lastPickedRef.current = m.id
+            return next
+          }
+        }
+        if (targetOn) next.add(m.id)
+        else next.delete(m.id)
+        lastPickedRef.current = m.id
+        return next
+      })
+    },
+    [filteredMedia]
+  )
+
+  const toggleGroup = useCallback((items: UiMessage[]) => {
+    setSelecting(true)
+    setSelected((prev) => {
+      const next = new Set(prev)
+      const allIn = items.every((x) => next.has(x.id))
+      for (const x of items) {
+        if (allIn) next.delete(x.id)
+        else next.add(x.id)
+      }
+      return next
+    })
+  }, [])
+
+  const downloadItems = async (list: UiMessage[], askFolder: boolean) => {
+    if (!list.length || batchBusy) return
+    const ok = await saveMediaMany(
+      chat.id,
+      list.map((m) => ({ id: m.id, ts: m.ts })),
+      askFolder
+    )
+    if (ok && selecting) {
+      setSelecting(false)
+      setSelected(new Set())
+    }
+  }
 
   const filteredLinks = useMemo(() => {
     const list = data?.links ?? []
@@ -431,6 +586,82 @@ export function ChatMedia({ chat, onClose }: { chat: UiChat; onClose: () => void
           </div>
         )}
 
+        {tab === 'media' && (data?.media.length ?? 0) > 0 && (
+          <div className="media-toolbar">
+            <div className="media-filters">
+              {(
+                [
+                  ['all', 'Todas'],
+                  ['inPhotos', 'Fotos recebidas'],
+                  ['photos', 'Só fotos'],
+                  ['videos', 'Vídeos']
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={'media-chip' + (filter === id ? ' on' : '')}
+                  onClick={() => setFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {filteredMedia.length > 0 && (
+              <div className="media-batch-row">
+                <button
+                  type="button"
+                  className={'media-chip act' + (selecting ? ' on' : '')}
+                  onClick={() => {
+                    if (selecting) {
+                      setSelecting(false)
+                      setSelected(new Set())
+                    } else {
+                      setSelecting(true)
+                    }
+                  }}
+                >
+                  {selecting ? 'Cancelar seleção' : 'Selecionar'}
+                </button>
+                {selecting ? (
+                  <button
+                    type="button"
+                    className="media-chip act"
+                    onClick={() => {
+                      const allSelected = filteredMedia.every((m) => selected.has(m.id))
+                      setSelected(allSelected ? new Set() : new Set(filteredMedia.map((m) => m.id)))
+                    }}
+                  >
+                    {filteredMedia.every((m) => selected.has(m.id)) ? 'Desmarcar todas' : `Marcar todas (${filteredMedia.length})`}
+                  </button>
+                ) : (
+                  <div className="media-dl-all">
+                    <button
+                      type="button"
+                      className="media-chip primary"
+                      disabled={!!batchBusy}
+                      title="Baixar todas as mídias filtradas em Downloads\Zapdesk"
+                      onClick={() => void downloadItems(filteredMedia, false)}
+                    >
+                      <DownloadIcon size={12} />
+                      <span>{batchBusy ? `Baixando ${batchBusy.done}/${batchBusy.total}…` : `Baixar (${filteredMedia.length})`}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="media-chip act icon-only"
+                      disabled={!!batchBusy}
+                      title="Escolher pasta pra salvar todas…"
+                      onClick={() => void downloadItems(filteredMedia, true)}
+                    >
+                      <FolderIcon size={13} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="media-drawer-body">
           {!data ? (
             <div className="media-empty">
@@ -438,23 +669,34 @@ export function ChatMedia({ chat, onClose }: { chat: UiChat; onClose: () => void
             </div>
           ) : tab === 'media' ? (
             filteredMedia.length ? (
-              mediaGroups.map((g) => (
-                <div key={g.key} className="media-group">
-                  <div className="media-group-head">{g.label}</div>
-                  <div className="media-grid">
-                    {g.items.map((m) => (
-                      <MediaTile
-                        key={m.id}
-                        m={m}
-                        onOpen={(picked) => {
-                          const idx = filteredMedia.findIndex((x) => x.id === picked.id)
-                          if (idx >= 0) setViewer(idx)
-                        }}
-                      />
-                    ))}
+              mediaGroups.map((g) => {
+                const allGroupSelected = g.items.length > 0 && g.items.every((x) => selected.has(x.id))
+                return (
+                  <div key={g.key} className="media-group">
+                    <div className="media-group-head">
+                      <span>{g.label}</span>
+                      <button type="button" className="media-group-sel" onClick={() => toggleGroup(g.items)}>
+                        {allGroupSelected ? 'Desmarcar' : `Selecionar (${g.items.length})`}
+                      </button>
+                    </div>
+                    <div className="media-grid">
+                      {g.items.map((m) => (
+                        <MediaTile
+                          key={m.id}
+                          m={m}
+                          selecting={selecting}
+                          selected={selected.has(m.id)}
+                          onToggle={toggleItem}
+                          onOpen={(picked) => {
+                            const idx = filteredMedia.findIndex((x) => x.id === picked.id)
+                            if (idx >= 0) setViewer(idx)
+                          }}
+                        />
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))
+                )
+              })
             ) : (
               <div className="media-empty">
                 <PhotoIcon size={28} />
@@ -488,23 +730,40 @@ export function ChatMedia({ chat, onClose }: { chat: UiChat; onClose: () => void
                     const ext = (d.fileName?.split('.').pop() ?? '').toUpperCase().slice(0, 5)
                     const sz = fmtBytes(d.size)
                     return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        className="shared-doc-row"
-                        onClick={() => void zap.openMedia(d.chatId, d.id).catch(() => toast('Não consegui baixar o arquivo'))}
-                      >
-                        <span className="shared-doc-ic">
-                          <Doc size={18} />
-                          {ext && <i>{ext}</i>}
-                        </span>
-                        <span className="shared-doc-body">
-                          <b>{d.fileName || 'Documento'}</b>
-                          <span>
-                            {[sz, d.fromMe ? 'Você' : d.senderName, d.ts ? dateFmt.format(d.ts) : ''].filter(Boolean).join(' · ')}
+                      <div key={d.id} className="shared-doc-wrap">
+                        <button
+                          type="button"
+                          className="shared-doc-row"
+                          onClick={() => void zap.openMedia(d.chatId, d.id).catch(() => toast('Não consegui baixar o arquivo'))}
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            void saveMediaOne(d, true)
+                          }}
+                        >
+                          <span className="shared-doc-ic">
+                            <Doc size={18} />
+                            {ext && <i>{ext}</i>}
                           </span>
-                        </span>
-                      </button>
+                          <span className="shared-doc-body">
+                            <b>{d.fileName || 'Documento'}</b>
+                            <span>
+                              {[sz, d.fromMe ? 'Você' : d.senderName, d.ts ? dateFmt.format(d.ts) : ''].filter(Boolean).join(' · ')}
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn sm shared-doc-dl"
+                          title="Salvar arquivo · botão direito: Salvar como…"
+                          onClick={() => void saveMediaOne(d, false)}
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            void saveMediaOne(d, true)
+                          }}
+                        >
+                          <DownloadIcon size={14} />
+                        </button>
+                      </div>
                     )
                   })}
                 </div>
@@ -529,6 +788,55 @@ export function ChatMedia({ chat, onClose }: { chat: UiChat; onClose: () => void
             </button>
           )}
         </div>
+
+        {tab === 'media' && ((selecting && selected.size > 0) || batchBusy) && (
+          <div className="media-sel-foot">
+            {batchBusy ? (
+              <div className="media-sel-prog">
+                <div className="media-sel-prog-top">
+                  <b>Baixando mídias…</b>
+                  <span>
+                    {batchBusy.done} de {batchBusy.total}
+                  </span>
+                </div>
+                <div className="media-sel-prog-bar">
+                  <i style={{ width: `${Math.round((batchBusy.done / Math.max(1, batchBusy.total)) * 100)}%` }} />
+                </div>
+              </div>
+            ) : (
+              <>
+                <span className="media-sel-count">
+                  <b>{selected.size}</b> selecionada{selected.size > 1 ? 's' : ''}
+                </span>
+                <div className="media-sel-actions">
+                  <button
+                    type="button"
+                    className="btn primary sm"
+                    onClick={() => {
+                      const picked = (data?.media ?? []).filter((m) => selected.has(m.id))
+                      void downloadItems(picked, false)
+                    }}
+                  >
+                    <DownloadIcon size={14} />
+                    <span>Baixar</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    title="Escolher pasta onde salvar…"
+                    onClick={() => {
+                      const picked = (data?.media ?? []).filter((m) => selected.has(m.id))
+                      void downloadItems(picked, true)
+                    }}
+                  >
+                    <FolderIcon size={14} />
+                    <span>Pasta…</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </motion.aside>
 
       <AnimatePresence>

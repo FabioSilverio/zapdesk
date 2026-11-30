@@ -33,7 +33,8 @@ export interface State {
   typing: Record<string, { who?: string; until: number }>
   fresh: Set<string>
   sync: { progress: number | null; done: boolean; label?: string }
-  toast?: { text: string; id: number }
+  toast?: { text: string; id: number; action?: { label: string; onClick: () => void } }
+  batchSave?: { chatId: string; done: number; total: number }
   replyTo?: UiMessage
   /** your message being edited in the composer */
   editing?: UiMessage
@@ -137,8 +138,8 @@ function prune(threads: Record<string, Thread>, keep: string | null): Record<str
   return next
 }
 
-export function toast(text: string) {
-  setState({ toast: { text, id: Date.now() } })
+export function toast(text: string, action?: { label: string; onClick: () => void }) {
+  setState({ toast: { text, id: Date.now(), action } })
 }
 
 export async function openChat(id: string | null, opts?: { keepMedia?: boolean }) {
@@ -281,6 +282,9 @@ export function handleEvent(ev: MainEvent) {
       break
     case 'scheduled':
       setState({ scheduled: ev.scheduled, reminders: ev.reminders })
+      break
+    case 'batchSave':
+      setState({ batchSave: ev.done >= ev.total ? undefined : { chatId: ev.chatId, done: ev.done, total: ev.total } })
       break
     case 'sync':
       // WhatsApp doesn't always say "done": treat 20s of silence as finished

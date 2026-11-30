@@ -332,6 +332,8 @@ export type MainEvent =
   | { type: 'transcript'; chatId: string; msgId: string; text: string }
   /** a voice note arrived in a chat that isn't open (automatic transcription) */
   | { type: 'voiceIn'; message: UiMessage }
+  /** live progress while batch-downloading photos/media of a chat */
+  | { type: 'batchSave'; chatId: string; done: number; total: number }
 
 export type ChatAction =
   | { pin: boolean }
@@ -404,6 +406,12 @@ export interface ZapApi {
   favSticker(chatId: string, msgId: string, fav: boolean): Promise<void>
   removeSticker(stickerId: string): Promise<void>
   openMedia(chatId: string, msgId: string): Promise<void>
+  /** saves one media message to Downloads\Zapdesk\<Chat> (or prompts Save As when ask=true); returns saved file path or null */
+  saveMedia(chatId: string, msgId: string, opts?: { ask?: boolean; ts?: number }): Promise<string | null>
+  /** saves many media messages to Downloads\Zapdesk\<Chat> (or a picked folder when askFolder=true) */
+  saveMediaBatch(chatId: string, items: { id: string; ts?: number }[], opts?: { askFolder?: boolean }): Promise<{ dir: string; saved: number; failed: number } | null>
+  /** highlights a file in Explorer or opens a folder */
+  revealPath(targetPath: string): void
   setBadge(count: number, dataUrl: string | null): void
   setChrome(bg: string, symbol: string, glass?: boolean, scheme?: 'dark' | 'light'): void
   /** pick a .ttf/.otf/.woff2 to use as the app font; returns its name (null = cancelled) */

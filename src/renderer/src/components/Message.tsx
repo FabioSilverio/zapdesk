@@ -4,10 +4,10 @@ import type { UiMessage } from '@shared/types'
 import { colorOf, dayLabel, duration, firstUrl, isEmojiOnly, richBlocks, sameDay, timeOf } from '../format'
 import { LinkCard } from './Links'
 import { getState, openChat, setState, toast, useStore, zap, isLite } from '../state'
-import { fmtWhen, pickCustomTime, timeChoices } from '../tools'
+import { fmtWhen, pickCustomTime, saveMediaMany, saveMediaOne, timeChoices } from '../tools'
 import { Avatar } from './Avatar'
 import { askText, showMenu, type MenuItem } from './overlays'
-import { Check, Checks, Clock, Copy, Doc, Eye, More, Pause, Pencil, Play, Plus, Reply, Smile, Star, TextLines } from './icons'
+import { Check, Checks, Clock, Copy, Doc, DownloadIcon, Eye, FolderIcon, More, Pause, Pencil, Play, Plus, Reply, Smile, Star, TextLines } from './icons'
 import { PollBody } from './Poll'
 import { isVoice, transcribeMsg, useTranscript } from '../transcribe'
 import { grabPoster, grabbedPoster, posterUrl } from '../posters'
@@ -69,14 +69,49 @@ function fit(w = 300, h = 300, max = 300, maxH = 340) {
   return { width: Math.max(120, Math.round(w * r)), height: Math.max(80, Math.round(h * r)) }
 }
 
-function ImageBody({ m, onOpen }: { m: UiMessage; onOpen: (src: string) => void }) {
+function MediaSaveBtn({ m }: { m: UiMessage }) {
+  const [saved, setSaved] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const run = async (ask: boolean) => {
+    const ok = await saveMediaOne(m, ask)
+    if (ok) {
+      setSaved(true)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => setSaved(false), 1800)
+    }
+  }
+  return (
+    <span
+      role="button"
+      tabIndex={-1}
+      className={'media-dl' + (saved ? ' done' : '')}
+      title="Baixar (clique) · Salvar como… (botão direito)"
+      onClick={(e) => {
+        e.stopPropagation()
+        void run(false)
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        void run(true)
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {saved ? <Check size={14} strokeWidth={2.4} /> : <DownloadIcon size={14} />}
+    </span>
+  )
+}
+
+function ImageBody({ m, onOpen }: { m: UiMessage; onOpen: (m: UiMessage) => void }) {
   const [ok, setOk] = useState(false)
   const size = fit(m.w, m.h)
   const pre = usePrefetch(m)
   return (
-    <button ref={pre} className="media" style={{ ...size, backgroundImage: m.thumb ? `url(${m.thumb})` : undefined }} onClick={() => onOpen(mediaUrl(m))}>
+    <button ref={pre} className="media" style={{ ...size, backgroundImage: m.thumb ? `url(${m.thumb})` : undefined }} onClick={() => onOpen(m)}>
       <img src={mediaUrl(m)} alt="" loading="lazy" decoding="async" className={ok ? 'in' : ''} onLoad={() => setOk(true)} draggable={false} />
       {!ok && <span className="media-spin" />}
+      <MediaSaveBtn m={m} />
     </button>
   )
 }
@@ -199,6 +234,7 @@ function VideoBody({ m }: { m: UiMessage }) {
         <Play size={20} />
       </span>
       {m.seconds ? <span className="media-dur">{duration(m.seconds)}</span> : null}
+      <MediaSaveBtn m={m} />
     </button>
   )
 }
@@ -329,7 +365,7 @@ function AudioBody({ m }: { m: UiMessage }) {
   )
 }
 
-function Body({ m, onOpen }: { m: UiMessage; onOpen: (src: string) => void }) {
+function Body({ m, onOpen }: { m: UiMessage; onOpen: (m: UiMessage) => void }) {
   switch (m.kind) {
     case 'image':
       return <ImageBody m={m} onOpen={onOpen} />
@@ -370,14 +406,17 @@ interface Props {
   prev?: UiMessage
   isGroup: boolean
   fresh: boolean
-  onOpenImage: (src: string) => void
+  burst?: UiMessage[]
+  burstTail?: boolean
+  onOpenImage: (m: UiMessage) => void
   onReactMore: (m: UiMessage, x: number, y: number) => void
 }
 
-export const Message = memo(function Message({ m, prev, isGroup, fresh, onOpenImage, onReactMore }: Props) {
+export const Message = memo(function Message({ m, prev, isGroup, fresh, burst, burstTail, onOpenImage, onReactMore }: Props) {
   const listMode = useStore((s) => s.settings?.appearance.messages === 'lista')
   const chatName = useStore((s) => s.chats[m.chatId]?.name)
   const meId = useStore((s) => s.me?.id)
+  const batchBusy = useStore((s) => (burstTail && s.batchSave?.chatId === m.chatId ? s.batchSave : undefined))
   const showDay = !prev || !sameDay(prev.ts, m.ts)
   const grouped = !showDay && prev && prev.fromMe === m.fromMe && prev.sender === m.sender && prev.kind !== 'system' && m.ts - prev.ts < 5 * 60_000
 
@@ -444,7 +483,21 @@ export const Message = memo(function Message({ m, prev, isGroup, fresh, onOpenIm
         icon: <Star size={15} />,
         onClick: () => zap.favSticker(m.chatId, m.id, !m.stickerFav).then(() => toast(m.stickerFav ? 'Removida dos favoritos' : 'Figurinha favoritada ⭐'))
       })
-    if (m.hasMedia && m.kind !== 'sticker') items.push({ label: 'Abrir / salvar', icon: <Doc size={15} />, onClick: () => void zap.openMedia(m.chatId, m.id) })
+    if (m.hasMedia && m.kind !== 'sticker') {
+      items.push(
+        { label: m.kind === 'image' ? 'Baixar foto' : 'Baixar arquivo', icon: <DownloadIcon size={15} />, onClick: () => void saveMediaOne(m, false) },
+        { label: 'Salvar como…', icon: <FolderIcon size={15} />, onClick: () => void saveMediaOne(m, true) },
+        { label: 'Abrir externo', icon: <Doc size={15} />, onClick: () => void zap.openMedia(m.chatId, m.id) }
+      )
+    }
+    if (burst && burst.length >= 2) {
+      const bItems = burst.map((x) => ({ id: x.id, ts: x.ts }))
+      items.push(
+        { divider: true, label: '' },
+        { label: `Baixar estas ${burst.length} fotos`, icon: <DownloadIcon size={15} />, onClick: () => void saveMediaMany(m.chatId, bItems, false) },
+        { label: `Salvar estas ${burst.length} fotos em pasta…`, icon: <FolderIcon size={15} />, onClick: () => void saveMediaMany(m.chatId, bItems, true) }
+      )
+    }
     if (isGroup && !m.fromMe && m.sender) items.push({ label: `Conversar com ${m.senderName?.split(' ')[0] ?? 'contato'}`, onClick: () => openPerson(m.sender!, m.senderName) })
     showMenu(e, items)
   }
@@ -521,6 +574,20 @@ export const Message = memo(function Message({ m, prev, isGroup, fresh, onOpenIm
                 <button title="Responder" className="hb-reply" onClick={reply}>
                   <Reply size={15} />
                 </button>
+                {m.hasMedia && m.kind !== 'sticker' && (
+                  <button
+                    title="Baixar · botão direito: Salvar como…"
+                    className="hb-icon"
+                    onClick={() => void saveMediaOne(m, false)}
+                    onContextMenu={(ev) => {
+                      ev.preventDefault()
+                      ev.stopPropagation()
+                      void saveMediaOne(m, true)
+                    }}
+                  >
+                    <DownloadIcon size={14} />
+                  </button>
+                )}
                 {m.editable && (
                   <button title="Editar" className="hb-icon" onClick={edit}>
                     <Pencil size={14} />
@@ -560,6 +627,29 @@ export const Message = memo(function Message({ m, prev, isGroup, fresh, onOpenIm
               </motion.div>
             ) : null}
           </AnimatePresence>
+          {burstTail && burst && burst.length >= 2 && (
+            <div className="burst-bar" onDoubleClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="burst-btn"
+                disabled={!!batchBusy}
+                title="Salva todas na pasta Downloads\Zapdesk"
+                onClick={() => void saveMediaMany(m.chatId, burst.map((x) => ({ id: x.id, ts: x.ts })), false)}
+              >
+                <DownloadIcon size={13} />
+                <span>{batchBusy ? `Baixando ${batchBusy.done}/${batchBusy.total}…` : `Baixar ${burst.length} fotos`}</span>
+              </button>
+              <button
+                type="button"
+                className="burst-btn folder"
+                disabled={!!batchBusy}
+                title="Escolher pasta pra salvar estas fotos…"
+                onClick={() => void saveMediaMany(m.chatId, burst.map((x) => ({ id: x.id, ts: x.ts })), true)}
+              >
+                <FolderIcon size={13} />
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { OutFile, UiChat, UiMessage } from '@shared/types'
 import { getState, loadOlder, openChat, setState, toast, useStore, zap, type Thread } from '../state'
@@ -15,7 +15,7 @@ import { fmtWhen, pickCustomTime, timeChoices } from '../tools'
 import { firstUrl, hasFormatting, richBlocks } from '../format'
 import { useLinkMeta } from './Links'
 import { SendPreview, cleanError, stageFiles } from './SendPreview'
-import { ChatMedia } from './ChatMedia'
+import { ChatMedia, GalleryLightbox } from './ChatMedia'
 
 const drafts = new Map<string, string>()
 
@@ -40,11 +40,40 @@ function MessageList({
   fresh: Set<string>
   scrollerRef: React.RefObject<HTMLDivElement | null>
   onAtBottom: (v: boolean) => void
-  onOpenImage: (src: string) => void
+  onOpenImage: (m: UiMessage) => void
   onReactMore: (m: UiMessage, x: number, y: number) => void
 }) {
   const messages = thread.list
   const last = useRef<{ id?: string; height: number; bottom: boolean }>({ height: 0, bottom: true })
+
+  // Consecutive runs of 2+ photos from the same sender (<5 min apart) get a 1-click "Baixar X fotos" pill on the last photo
+  const bursts = useMemo(() => {
+    const map = new Map<string, { list: UiMessage[]; tail: boolean }>()
+    let run: UiMessage[] = []
+    const flush = () => {
+      if (run.length >= 2) {
+        const copy = run.slice()
+        for (let i = 0; i < copy.length; i++) map.set(copy[i].id, { list: copy, tail: i === copy.length - 1 })
+      }
+      run = []
+    }
+    for (const m of messages) {
+      if (m.kind === 'system') continue
+      if (m.kind === 'image' && m.hasMedia && !m.revoked) {
+        const prev = run[run.length - 1]
+        if (!prev || (prev.fromMe === m.fromMe && prev.sender === m.sender && m.ts - prev.ts < 5 * 60_000)) {
+          run.push(m)
+          continue
+        }
+        flush()
+        run.push(m)
+      } else {
+        flush()
+      }
+    }
+    flush()
+    return map
+  }, [messages])
 
   const check = useCallback(() => {
     const el = scrollerRef.current
@@ -74,11 +103,14 @@ function MessageList({
     <div className="msg-scroller" ref={scrollerRef} onScroll={check}>
       <div className="msg-inner">
         <div className="list-top">{thread.loading ? <span className="media-spin" /> : !thread.hasMore ? <span className="dim">início da conversa</span> : null}</div>
-        {messages.map((m, i) => (
-          <Safe key={m.id} name="message" resetKey={m} fallback={<div className="msg-wrap"><div className="sys-msg">⚠️ mensagem que não deu pra mostrar</div></div>}>
-            <Message m={m} prev={messages[i - 1]} isGroup={isGroup} fresh={fresh.has(m.id)} onOpenImage={onOpenImage} onReactMore={onReactMore} />
-          </Safe>
-        ))}
+        {messages.map((m, i) => {
+          const b = bursts.get(m.id)
+          return (
+            <Safe key={m.id} name="message" resetKey={m} fallback={<div className="msg-wrap"><div className="sys-msg">⚠️ mensagem que não deu pra mostrar</div></div>}>
+              <Message m={m} prev={messages[i - 1]} isGroup={isGroup} fresh={fresh.has(m.id)} burst={b?.list} burstTail={b?.tail} onOpenImage={onOpenImage} onReactMore={onReactMore} />
+            </Safe>
+          )
+        })}
         <div style={{ height: 12 }} />
       </div>
     </div>
@@ -597,22 +629,26 @@ export function ChatView({ chat, narrow }: { chat: UiChat; narrow: boolean }) {
   const fresh = useStore((s) => s.fresh)
   const mediaOpen = useStore((s) => s.mediaOpen)
   const [lightbox, setLightbox] = useState<string | null>(null)
+  const [viewerMsgId, setViewerMsgId] = useState<string | null>(null)
   const [reactFor, setReactFor] = useState<{ m: UiMessage; x: number; y: number } | null>(null)
   const [atBottom, setAtBottom] = useState(true)
   const [drag, setDrag] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const messages = thread?.list ?? []
+  const chatPhotos = useMemo(() => messages.filter((m) => m.kind === 'image' && m.hasMedia && !m.revoked), [messages])
+  const viewerIdx = useMemo(() => (viewerMsgId ? chatPhotos.findIndex((m) => m.id === viewerMsgId) : -1), [viewerMsgId, chatPhotos])
 
   // per-chat UI state must not leak into the next chat
   useEffect(() => {
     setAtBottom(true)
     setReactFor(null)
     setLightbox(null)
+    setViewerMsgId(null)
     setDrag(false)
   }, [chat.id])
 
   const onReactMore = useCallback((m: UiMessage, x: number, y: number) => setReactFor({ m, x, y }), [])
-  const onOpenImage = useCallback((src: string) => setLightbox(src), [])
+  const onOpenImage = useCallback((m: UiMessage) => setViewerMsgId(m.id), [])
   // profile photos from @mention cards
   useEffect(() => {
     const fn = (e: Event) => setLightbox((e as CustomEvent<string>).detail)
@@ -747,6 +783,16 @@ export function ChatView({ chat, narrow }: { chat: UiChat; narrow: boolean }) {
       )}
 
       <AnimatePresence>{mediaOpen && <ChatMedia key={'media:' + chat.id} chat={chat} onClose={() => setState({ mediaOpen: false })} />}</AnimatePresence>
+      <AnimatePresence>
+        {viewerIdx >= 0 && (
+          <GalleryLightbox
+            list={chatPhotos}
+            index={viewerIdx}
+            onChange={(i) => setViewerMsgId(chatPhotos[i]?.id ?? null)}
+            onClose={() => setViewerMsgId(null)}
+          />
+        )}
+      </AnimatePresence>
       <AnimatePresence>{lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}</AnimatePresence>
       <AnimatePresence>
         {reactFor && (

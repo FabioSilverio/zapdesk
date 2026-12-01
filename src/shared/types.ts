@@ -398,6 +398,8 @@ export interface ZapApi {
   setPin(pin: string): Promise<boolean>
   unlock(pin: string): Promise<{ ok: boolean; waitMs?: number }>
   lockNow(): Promise<void>
+  /** forces an immediate fresh reconnect attempt on the active account */
+  reconnect(): void
   activity(): void
   logout(): Promise<void>
   forgotPin(): Promise<void>

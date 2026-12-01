@@ -1769,8 +1769,9 @@ export class TgService implements ChatService {
 
   // ---------- lifecycle ----------
 
-  nudge() {
-    if (this.conn === 'reconnecting' && this.client && !this.client.connected) void this.client.connect().catch(() => {})
+  nudge(force = false) {
+    if ((this.conn === 'reconnecting' || (force && this.conn === 'connecting')) && this.client && !this.client.connected) void this.client.connect().catch(() => {})
+    else if (force && this.conn === 'reconnecting') void this.connect()
     else if (this.conn === 'open') this.refreshDialogsSoon(1500)
   }
 

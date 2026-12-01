@@ -972,6 +972,7 @@ function registerIpc() {
   })
   ipcMain.handle('unlock', (_e, pin: string) => lock.unlock(pin))
   ipcMain.handle('lockNow', () => lock.lock())
+  ipcMain.on('reconnect', () => wa.nudge(true))
   ipcMain.on('activity', () => lock.activity())
   ipcMain.handle('logout', () => wa.logout())
   // escape hatch: forgetting the PIN wipes EVERY account (otherwise the PIN could be bypassed by switching)

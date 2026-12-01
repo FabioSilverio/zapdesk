@@ -622,7 +622,20 @@ export function Sidebar() {
 
       {conn !== 'open' && conn !== 'loading' && (
         <div className="conn-pill">
-          <span className="dot" /> {conn === 'reconnecting' ? 'Reconectando…' : conn === 'qr' ? 'Aguardando login' : 'Conectando…'}
+          <span className="dot" />
+          <span className="conn-text">{conn === 'reconnecting' ? 'Reconectando…' : conn === 'qr' ? 'Aguardando login' : 'Conectando…'}</span>
+          {conn === 'reconnecting' && (
+            <button
+              type="button"
+              className="conn-retry"
+              onClick={() => {
+                zap.reconnect()
+                toast('Tentando reconectar agora…')
+              }}
+            >
+              Tentar agora
+            </button>
+          )}
         </div>
       )}
       {!sync.done && (

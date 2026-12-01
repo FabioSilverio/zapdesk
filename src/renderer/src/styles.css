@@ -328,6 +328,23 @@ kbd {
   align-items: center;
   gap: 7px;
 }
+.conn-pill .conn-text {
+  flex: 1;
+  min-width: 0;
+}
+.conn-retry {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 13%, transparent);
+  border: 1px solid color-mix(in oklab, var(--accent) 32%, transparent);
+  transition: background-color 0.12s;
+}
+.conn-retry:hover {
+  background: color-mix(in oklab, var(--accent) 22%, transparent);
+}
 .conn-pill .dot {
   width: 7px;
   height: 7px;

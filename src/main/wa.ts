@@ -14,6 +14,7 @@ import makeWASocket, {
   downloadContentFromMessage,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   getContentType,
   isJidBroadcast,
   isJidGroup,
@@ -110,6 +111,7 @@ export class WaService implements ChatService {
   private stopped = false
   private authDir: string
   private keyCache?: SignalKeyStore
+  private recentSent = new Map<string, proto.IMessage>()
 
   constructor(
     private store: Store,
@@ -118,6 +120,14 @@ export class WaService implements ChatService {
   ) {
     this.authDir = path.join(dataDir, 'auth')
     this.dedupeLidChats(true)
+    this.healCipherPreviews(true)
+  }
+
+  private rememberSent(id?: string | null, msg?: proto.IMessage | null) {
+    if (!id || !msg) return
+    this.recentSent.delete(id)
+    this.recentSent.set(id, msg)
+    if (this.recentSent.size > 500) this.recentSent.delete(this.recentSent.keys().next().value!)
   }
 
   // ---------- identity helpers ----------
@@ -135,6 +145,10 @@ export class WaService implements ChatService {
       l = nb
       p = na
     } else return
+    if (this.me) {
+      if (p === this.me.id && this.me.lid && l !== this.me.lid) return
+      if (this.me.lid && l === this.me.lid && p !== this.me.id) return
+    }
     if (this.store.meta.lidToPn[l] !== p) {
       this.store.meta.lidToPn[l] = p
       this.store.markMeta()
@@ -212,7 +226,7 @@ export class WaService implements ChatService {
     if (!isMuted(toRec) && isMuted(fromRec)) toRec.muteUntil = fromRec.muteUntil
     if (fromRec.markedUnread) toRec.markedUnread = true
     toRec.unread = hadTo ? Math.max(toRec.unread || 0, fromRec.unread || 0) : fromRec.unread || 0
-    if ((fromNewer || !toRec.preview) && fromRec.preview) {
+    if ((fromNewer || !toRec.preview) && fromRec.preview && (!fromRec.preview.includes('Aguardando') || !toRec.preview)) {
       toRec.preview = fromRec.preview
       toRec.previewFromMe = fromRec.previewFromMe
       toRec.previewSender = fromRec.previewSender
@@ -220,7 +234,7 @@ export class WaService implements ChatService {
     }
     toRec.ts = Math.max(toRec.ts, fromRec.ts)
 
-    const { moved, all } = this.store.mergeBucket(from, to)
+    const { moved } = this.store.mergeBucket(from, to)
     let metaChanged = false
     for (const s of this.store.meta.scheduled) {
       if (s.chatId === from) {
@@ -240,6 +254,7 @@ export class WaService implements ChatService {
     }
 
     if (this.blocked.delete(from)) this.blocked.add(to)
+    if (this.pendingCipherChats.delete(from)) this.pendingCipherChats.add(to)
     const held = this.heldReads.get(from)
     if (held) {
       this.heldReads.delete(from)
@@ -262,16 +277,7 @@ export class WaService implements ChatService {
 
     this.store.removeChat(from)
 
-    if (moved.length) {
-      let latest: WAMessage | undefined
-      for (let i = all.length - 1; i >= 0; i--) {
-        if (!isInvisible(all[i])) {
-          latest = all[i]
-          break
-        }
-      }
-      if (latest && (tsOf(latest) >= toRec.ts || !toRec.preview)) this.setPreview(toRec, latest)
-    }
+    if (moved.length) this.syncPreview(to, true)
 
     if (!silent) {
       if (this.activeChat === from) {
@@ -550,12 +556,33 @@ export class WaService implements ChatService {
     const live = mode === 'notify'
     const incoming = mode !== 'history'
     if (!m.key?.id || !m.key.remoteJid) return
-    const chatId = this.chatIdOf(m.key)
+    const msgId = m.key.id
+    if ((m as any).category === 'peer' && isCiphertext(m)) return
+    let chatId = this.chatIdOf(m.key)
     if (this.skip(chatId)) return
+    if (m.key.fromMe && isCiphertext(m)) {
+      const sent = this.recentSent.get(msgId)
+      if (sent) m = { ...m, message: sent, messageStubType: undefined, messageStubParameters: undefined }
+    }
     const content = normalizeMessageContent(m.message ?? undefined)
     const type = content ? getContentType(content) : undefined
+    if (m.key.fromMe && m.message) this.rememberSent(msgId, m.message)
+
+    let prev = this.store.getMessage(chatId, msgId)
+    if (!prev && content) {
+      const other = this.store.findMessage(msgId)
+      if (other && other.chatId !== chatId && isCiphertext(other.msg)) {
+        this.mapLid(other.chatId, chatId)
+        chatId = this.chatIdOf(m.key)
+        prev = this.store.getMessage(chatId, msgId)
+        if (other.chatId !== chatId && this.store.chats.has(other.chatId)) this.clearResolvedCipherStub(other.chatId, msgId)
+      }
+    }
+    if (isCiphertext(m) && prev && !isCiphertext(prev)) return
+    const resolvedPlaceholder = !!prev && isCiphertext(prev) && !!content
 
     if (type === 'reactionMessage') {
+      if (resolvedPlaceholder) this.clearResolvedCipherStub(chatId, msgId)
       const r = content!.reactionMessage!
       const who = m.key.fromMe ? 'me' : this.canon(m.key.participant || m.key.remoteJid)
       if (r.key?.id) this.applyReaction(chatId, r.key.id, who, r.text ?? '')
@@ -563,22 +590,28 @@ export class WaService implements ChatService {
     }
     // edits now come end-to-end encrypted with the original message's secret: open them here
     if (type === 'secretEncryptedMessage') {
+      if (resolvedPlaceholder) this.clearResolvedCipherStub(chatId, msgId)
       if (!this.openSecretEdit(chatId, m)) this.store.putMessage(chatId, m) // original not here yet: retried when the chat opens
       return
     }
     // a vote: encrypted with the poll's secret, counted on the poll itself
     if (type === 'pollUpdateMessage') {
+      if (resolvedPlaceholder) this.clearResolvedCipherStub(chatId, msgId)
       if (!this.openPollVote(chatId, m)) this.store.putMessage(chatId, m) // poll not here yet: retried when the chat opens
       return
     }
     if (type === 'protocolMessage') {
+      if (resolvedPlaceholder) this.clearResolvedCipherStub(chatId, msgId)
       const pm = content!.protocolMessage!
       if (pm.type === proto.Message.ProtocolMessage.Type.REVOKE && pm.key?.id) this.markDeleted(chatId, pm.key.id)
       if (pm.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT && pm.key?.id && pm.editedMessage)
         this.applyEdit(chatId, pm.key.id, pm.editedMessage)
       return
     }
-    if (isInvisible(m)) return
+    if (isInvisible(m)) {
+      if (resolvedPlaceholder) this.clearResolvedCipherStub(chatId, msgId)
+      return
+    }
 
     const sender = m.key.fromMe ? undefined : this.canon(m.key.participant || m.participant || m.key.remoteJid)
     if (sender && m.pushName && !this.isMe(sender)) {
@@ -587,14 +620,20 @@ export class WaService implements ChatService {
       else if (c.notify !== m.pushName) c.notify = m.pushName
     }
 
-    const prev = this.store.getMessage(chatId, m.key.id)
-    const resolvedPlaceholder = !!prev && isCiphertext(prev) && !!content
     const isCipher = isCiphertext(m)
     const isNew = this.store.putMessage(chatId, m)
+    const stored = this.store.getMessage(chatId, msgId) ?? m
     const chat = this.chat(chatId)
-    const ts = tsOf(m)
-    if (ts >= chat.ts || chat.lastMsgId === m.key.id) this.setPreview(chat, m)
-    const alreadyRead = (m.status ?? 0) >= proto.WebMessageInfo.Status.READ
+    const ts = tsOf(stored)
+    if (isCipher) {
+      chat.ts = Math.max(chat.ts, ts)
+      if (!chat.preview) this.setPreview(chat, stored)
+      this.pendingCipherChats.add(chatId)
+      this.scheduleCipherSweep(3500)
+    } else if (ts >= chat.ts || chat.lastMsgId === msgId || chat.preview?.includes('Aguardando')) {
+      this.setPreview(chat, stored)
+    }
+    const alreadyRead = (stored.status ?? 0) >= proto.WebMessageInfo.Status.READ
     if (incoming && (isNew || resolvedPlaceholder) && !m.key.fromMe && !alreadyRead) {
       const looking = this.activeChat === chatId && this.focused && !this.screenLocked
       if (!isCipher) {
@@ -609,12 +648,12 @@ export class WaService implements ChatService {
             chatName: this.chatName(chat),
             senderName: isJidGroup(chatId) && sender ? this.name(sender, m.pushName) : undefined,
             preview: previewOf(content) || 'Nova mensagem',
-            msg: m
+            msg: stored
           })
         }
         // a voice note in a chat that isn't open: the renderer transcribes it now (open chats get it via 'msgs')
         if (live && !this.loaded.has(chatId)) {
-          const ui = this.uiMsg(chatId, m)
+          const ui = this.uiMsg(chatId, stored)
           if (ui.kind === 'audio' && ui.ptt) this.emit({ type: 'voiceIn', message: ui })
         }
       } else if (!looking && isNew) {
@@ -626,7 +665,7 @@ export class WaService implements ChatService {
       chat.markedUnread = false
     }
     this.queueChat(chatId)
-    this.queueMsg(chatId, m)
+    this.queueMsg(chatId, stored)
   }
 
   private setPreview(chat: ChatRec, m: WAMessage) {
@@ -658,18 +697,32 @@ export class WaService implements ChatService {
     }
   }
 
-  /** keeps the sidebar preview honest when a chat's newest message is a stub or was repaired */
-  private syncPreview(chatId: string) {
+  /** removes a temporary CIPHERTEXT placeholder once we learn the real stanza was an invisible reaction/edit/protocol op */
+  private clearResolvedCipherStub(chatId: string, msgId: string) {
+    const b = this.store.bucket(chatId)
+    if (!b.msgs.delete(msgId)) return
+    b.sorted = undefined
+    this.store.markChat(chatId)
+    if (this.loaded.has(chatId)) this.emit({ type: 'msgsRemoved', chatId, ids: [msgId] })
+    this.syncPreview(chatId)
+  }
+
+  /** keeps the sidebar preview honest: always prefers the newest readable message over an unresolved CIPHERTEXT stub */
+  private syncPreview(chatId: string, silent = false) {
     const chat = this.store.chats.get(chatId)
     if (!chat) return
     const all = this.store.sorted(chatId)
-    let latest: WAMessage | undefined
+    let latestReadable: WAMessage | undefined
+    let latestAny: WAMessage | undefined
     for (let i = all.length - 1; i >= 0; i--) {
-      if (!isInvisible(all[i])) {
-        latest = all[i]
+      if (isInvisible(all[i])) continue
+      latestAny ??= all[i]
+      if (!isCiphertext(all[i])) {
+        latestReadable = all[i]
         break
       }
     }
+    const latest = latestReadable ?? latestAny
     const prev = { p: chat.preview, s: chat.previewSender, f: chat.previewFromMe, id: chat.lastMsgId }
     if (latest) {
       this.setPreview(chat, latest)
@@ -678,57 +731,139 @@ export class WaService implements ChatService {
       chat.previewFromMe = false
     }
     if (chat.preview !== prev.p || chat.previewSender !== prev.s || chat.previewFromMe !== prev.f || chat.lastMsgId !== prev.id) {
-      this.queueChat(chatId)
+      this.store.markList()
+      if (!silent) this.queueChat(chatId)
     }
   }
 
-  /** one-time cleanup: fixes previews corrupted by undecrypted/system stubs keeping the previous message's text */
-  private repairPreviews() {
-    const done = new Set(this.store.meta.migrations ?? [])
-    if (done.has('preview-stub-fix-v1')) return
-    const recent = [...this.store.chats.values()]
-      .sort((a, b) => b.ts - a.ts)
-      .slice(0, 60)
-      .map((c) => c.id)
-    const broken = [...this.store.chats.values()].filter((c) => !c.preview && c.previewSender).map((c) => c.id)
-    const ids = new Set([...recent, ...broken])
-    for (const id of ids) {
-      this.safe(() => {
-        this.syncPreview(id)
-        const last = this.store.sorted(id).slice(-5)
-        this.retryPlaceholders(id, last)
+  /** heals chats whose sidebar preview was stuck on "🔒 Aguardando mensagem…" and queues recent placeholders for background PDO */
+  private healCipherPreviews(silent = false) {
+    for (const c of this.store.chats.values()) {
+      if (c.preview?.includes('Aguardando') || (!c.preview && c.previewSender)) {
+        this.safe(() => {
+          this.syncPreview(c.id, silent)
+          this.pendingCipherChats.add(c.id)
+        })
+      }
+    }
+    if (!silent) {
+      const cutoff = Date.now() - 7 * 86400_000
+      const candidates = new Set<string>()
+      if (this.me?.id) candidates.add(this.me.id)
+      const all = [...this.store.chats.values()]
+      for (const c of all) if (c.localPin || c.waPinned) candidates.add(c.id)
+      for (const c of all.sort((a, b) => b.ts - a.ts).slice(0, 25)) candidates.add(c.id)
+      for (const id of candidates) {
+        if (!this.store.chats.has(id)) continue
+        this.safe(() => {
+          const b = this.store.bucket(id)
+          let droppedPeer = false
+          for (const [mid, m] of b.msgs) {
+            if ((m as any).category === 'peer' && isCiphertext(m)) {
+              b.msgs.delete(mid)
+              droppedPeer = true
+            }
+          }
+          if (droppedPeer) {
+            b.sorted = undefined
+            this.store.markChat(id)
+            this.syncPreview(id, false)
+          }
+          const tail = this.store.sorted(id).slice(-15)
+          if (tail.some((m) => isCiphertext(m) && tsOf(m) >= cutoff)) this.pendingCipherChats.add(id)
+        })
+      }
+      if (this.pendingCipherChats.size) this.scheduleCipherSweep(3000)
+    }
+  }
+
+  /** asks our own phone to resend recent undecrypted (CIPHERTEXT) messages via PDO — both in background and when opening a chat */
+  private placeholderAsked = new Map<string, { at: number; tries: number }>()
+  private pendingCipherChats = new Set<string>()
+  private cipherSweepTimer?: NodeJS.Timeout
+
+  private scheduleCipherSweep(delayMs = 3500) {
+    if (this.stopped || this.cipherSweepTimer) return
+    this.cipherSweepTimer = setTimeout(() => {
+      this.cipherSweepTimer = undefined
+      this.safe(() => this.sweepCipherPlaceholders())
+    }, delayMs)
+  }
+
+  private requestResendFor(chatId: string, m: WAMessage, now = Date.now()): boolean {
+    if (!m.key?.id || !this.sock || this.conn !== 'open') return false
+    const prev = this.placeholderAsked.get(m.key.id)
+    const tries = prev?.tries ?? 0
+    if (tries >= 6) return false
+    const cooldown = tries === 0 ? 0 : Math.min(60_000, 12_000 * tries)
+    if (prev && now - prev.at < cooldown) return true
+    this.placeholderAsked.set(m.key.id, { at: now, tries: tries + 1 })
+    if (this.placeholderAsked.size > 2000) this.placeholderAsked.delete(this.placeholderAsked.keys().next().value!)
+
+    const k: any = m.key
+    // Alternate between original JID (often @lid) and canonical/alt JID (@s.whatsapp.net) across retries
+    // so we match whichever form the phone's local database stored the message under.
+    let remoteJid = m.key.remoteJid || chatId
+    if (tries % 2 === 1) {
+      if (this.isMe(chatId)) remoteJid = remoteJid.endsWith('@lid') ? (this.me?.id || remoteJid) : (this.me?.lid || remoteJid)
+      else remoteJid = (k.remoteJidAlt && k.remoteJidAlt !== remoteJid ? k.remoteJidAlt : undefined) || (chatId !== remoteJid ? chatId : remoteJid)
+    }
+    const participant = isJidGroup(chatId) ? (m.key.participant || m.participant || undefined) : undefined
+    const cleanKey: WAMessageKey = {
+      remoteJid,
+      fromMe: !!m.key.fromMe,
+      id: m.key.id,
+      ...(participant ? { participant: jidNormalizedUser(participant) } : {})
+    }
+    this.sock
+      .requestPlaceholderResend(cleanKey, {
+        key: m.key,
+        messageTimestamp: m.messageTimestamp,
+        pushName: m.pushName,
+        participant: m.participant
       })
-    }
-    done.add('preview-stub-fix-v1')
-    this.store.meta.migrations = [...done]
-    this.store.markMeta()
+      .catch(() => {})
+    return true
   }
 
-  /** asks our own phone to resend recent undecrypted (CIPHERTEXT) messages via PDO */
-  private placeholderAsked = new Map<string, number>()
-  private retryPlaceholders(_chatId: string, list: WAMessage[]) {
+  private sweepCipherPlaceholders() {
+    if (this.stopped || this.conn !== 'open' || !this.sock || !this.pendingCipherChats.size) return
+    const now = Date.now()
+    const recent = now - 14 * 86400_000
+    let budget = 8
+    let moreWaiting = false
+    for (const chatId of [...this.pendingCipherChats]) {
+      const tail = this.store.sorted(chatId).slice(-25)
+      let chatHasPending = false
+      for (let i = tail.length - 1; i >= 0; i--) {
+        const m = tail[i]
+        if (!m.key?.id || !isCiphertext(m) || tsOf(m) < recent) continue
+        const st = this.placeholderAsked.get(m.key.id)
+        if ((st?.tries ?? 0) >= 6) continue
+        chatHasPending = true
+        if (budget > 0) {
+          this.requestResendFor(chatId, m, now)
+          budget--
+        }
+      }
+      if (!chatHasPending) this.pendingCipherChats.delete(chatId)
+      else moreWaiting = true
+    }
+    if (moreWaiting) this.scheduleCipherSweep(15_000)
+  }
+
+  private retryPlaceholders(chatId: string, list: WAMessage[]) {
     if (this.conn !== 'open' || !this.sock) return
     const now = Date.now()
     const recent = now - 14 * 86400_000
+    let any = false
     for (const m of list.slice(-30)) {
-      if (!m.key.id || !isCiphertext(m) || tsOf(m) < recent) continue
-      const last = this.placeholderAsked.get(m.key.id) ?? 0
-      if (now - last < 60_000) continue
-      this.placeholderAsked.set(m.key.id, now)
-      const cleanKey: WAMessageKey = {
-        remoteJid: m.key.remoteJid,
-        fromMe: m.key.fromMe,
-        id: m.key.id,
-        participant: m.key.participant
-      }
-      this.sock
-        .requestPlaceholderResend(cleanKey, {
-          key: m.key,
-          messageTimestamp: m.messageTimestamp,
-          pushName: m.pushName,
-          participant: m.participant
-        })
-        .catch(() => {})
+      if (!m.key?.id || !isCiphertext(m) || tsOf(m) < recent) continue
+      if (this.requestResendFor(chatId, m, now)) any = true
+    }
+    if (any) {
+      this.pendingCipherChats.add(chatId)
+      this.scheduleCipherSweep(14_000)
     }
   }
 
@@ -1061,8 +1196,45 @@ export class WaService implements ChatService {
     return make()
   }
 
+  private connectSeq = 0
+  private versionCheckedAt = 0
+  private forceVersionRefresh = false
+  private badSessionStreak = 0
+  private lastCloseCode?: number
+
+  private async resolveWaVersion(): Promise<[number, number, number] | undefined> {
+    const needFetch =
+      this.forceVersionRefresh ||
+      this.retry === 0 ||
+      !this.store.meta.waVersion ||
+      Date.now() - this.versionCheckedAt > 6 * 3600_000 ||
+      this.retry % 3 === 2
+    if (!needFetch) return this.store.meta.waVersion
+    const fetchOne = async (fn: (opts?: any) => Promise<any>) => {
+      try {
+        const res = await Promise.race([
+          fn({ signal: AbortSignal.timeout(4500) }),
+          new Promise<undefined>((r) => setTimeout(() => r(undefined), 5000))
+        ])
+        return res?.isLatest && Array.isArray(res.version) ? (res.version as [number, number, number]) : undefined
+      } catch {
+        return undefined
+      }
+    }
+    const fresh = (await fetchOne(fetchLatestWaWebVersion)) ?? (await fetchOne(fetchLatestBaileysVersion))
+    if (fresh) {
+      this.store.meta.waVersion = fresh
+      this.store.markMeta()
+      this.versionCheckedAt = Date.now()
+      this.forceVersionRefresh = false
+      return fresh
+    }
+    return this.store.meta.waVersion
+  }
+
   private async connect() {
     if (this.stopped) return
+    this.connSince = Date.now()
     try {
       await this.connectInner()
     } catch (err) {
@@ -1079,23 +1251,27 @@ export class WaService implements ChatService {
   private async connectInner() {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
+    const seq = ++this.connectSeq
+    if (this.sock) {
+      try {
+        this.sock.end(undefined)
+      } catch {}
+      this.sock = undefined
+    }
     const disk = await useAtomicAuthState(this.authDir, (lid, pn) => this.mapLid(lid, pn))
+    if (this.stopped || seq !== this.connectSeq) return
     // keys in memory too: decrypting a day of messages read the same session files from disk thousands of
     // times (catching up after the PC was off took minutes). Writes still go straight to disk. One cache for
     // the whole run (reconnects reuse it); forgotten when the login is reset.
     this.keyCache ??= makeCacheableSignalKeyStore(disk.state.keys)
     const state = { creds: disk.state.creds, keys: this.keyCache }
     const saveCreds = disk.saveCreds
-    // WhatsApp now rejects "Desktop" companions (428) and stale protocol versions, so: Chrome + freshest version
-    // reconnects reuse the version we already know: no network round-trip before reconnecting
-    const latest = this.retry > 0 && this.store.meta.waVersion ? undefined : await fetchLatestBaileysVersion().catch(() => undefined)
-    if (latest?.isLatest && latest.version) {
-      this.store.meta.waVersion = latest.version
-      this.store.markMeta()
-    }
+    // WhatsApp rejects stale protocol versions with 405: fetch fresh WA Web version with a strict 5s timeout
+    const version = await this.resolveWaVersion()
+    if (this.stopped || seq !== this.connectSeq) return
     const sock = makeWASocket({
       auth: state,
-      version: latest?.isLatest ? latest.version : (this.store.meta.waVersion ?? latest?.version),
+      ...(version ? { version } : {}),
       logger: this.logger(),
       browser: Browsers.windows('Chrome'),
       markOnlineOnConnect: false,
@@ -1103,8 +1279,13 @@ export class WaService implements ChatService {
       generateHighQualityLinkPreview: false,
       shouldIgnoreJid: (jid) => isJidBroadcast(jid) || isJidNewsletter(jid),
       getMessage: async (key) => {
+        if (key.id) {
+          const cached = this.recentSent.get(key.id)
+          if (cached) return cached
+        }
         const found = key.remoteJid ? this.store.getMessage(this.canon(key.remoteJid), key.id!) : undefined
-        return (found ?? (key.id ? this.store.findMessage(key.id)?.msg : undefined))?.message ?? undefined
+        const hit = found ?? (key.id ? this.store.findMessage(key.id)?.msg : undefined)
+        return ((hit as any)?._edit ?? hit?.message) ?? undefined
       },
       cachedGroupMetadata: async (jid) => this.groups.get(jid)
     })
@@ -1215,7 +1396,9 @@ export class WaService implements ChatService {
           }
           if (update.message?.editedMessage) this.applyEdit(chatId, key.id, update.message.editedMessage as any)
           else if (target && isCiphertext(target) && update.message) {
-            this.safe(() => this.ingest({ ...target, ...update, message: update.message } as WAMessage, true))
+            this.safe(() =>
+              this.ingest({ ...target, ...update, message: update.message, messageStubType: undefined, messageStubParameters: undefined } as WAMessage, true)
+            )
             continue
           }
           if (
@@ -1355,18 +1538,21 @@ export class WaService implements ChatService {
     if (c.timer) clearTimeout(c.timer)
     this.catchup = undefined
     this.emit({ type: 'sync', progress: 100, done: true })
+    if (this.pendingCipherChats.size) this.scheduleCipherSweep(2500)
   }
 
-  /** a connection stuck in "connecting" (half-open socket, sleep/wake, VPN switch) gets kicked */
+  /** a connection attempt stuck in "connecting/reconnecting" (half-open socket, sleep/wake, VPN switch) gets kicked */
   private watchdog() {
     if (this.stopped) return
-    const stuck = (this.conn === 'connecting' || this.conn === 'reconnecting') && Date.now() - this.connSince > 90_000
+    const stuck = (this.conn === 'connecting' || this.conn === 'reconnecting') && Date.now() - this.connSince > 45_000
     if (!stuck) return
-    logError('watchdog', new Error('connection stuck for 90s, restarting socket'))
+    logError('watchdog', new Error('connection attempt stuck for 45s, restarting socket'))
     this.connSince = Date.now()
+    this.forceVersionRefresh = true
     try {
       this.sock?.end(undefined)
     } catch {}
+    this.sock = undefined
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
     void this.connect()
@@ -1376,6 +1562,7 @@ export class WaService implements ChatService {
   async destroy(logout: boolean) {
     this.stopped = true
     this.stopCatchupTimer()
+    if (this.cipherSweepTimer) clearTimeout(this.cipherSweepTimer)
     if (this.timer) clearInterval(this.timer)
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     for (const t of this.markReadTimers.values()) clearTimeout(t)
@@ -1395,12 +1582,15 @@ export class WaService implements ChatService {
     }
     if (cu.connection === 'open') {
       this.retry = 0
+      this.badSessionStreak = 0
+      this.lastCloseCode = undefined
       const u = sock.user
       this.me = u ? { id: jidNormalizedUser(u.id), lid: u.lid ? jidNormalizedUser(u.lid) : undefined, name: u.name ?? u.notify ?? undefined } : undefined
       if (this.me?.lid) this.mapLid(this.me.lid, this.me.id)
       this.fixSelfChat()
       this.setConn('open')
-      this.repairPreviews()
+      this.healCipherPreviews()
+      if (this.pendingCipherChats.size) this.scheduleCipherSweep(3500)
       this.flushPendingReads()
       void this.resyncArchives(sock)
       void this.setOnline(this.focused)
@@ -1428,24 +1618,69 @@ export class WaService implements ChatService {
     }
     if (cu.connection === 'close') {
       this.endCatchup()
-      const code = (cu.lastDisconnect?.error as any)?.output?.statusCode
-      if (process.env.ZAP_DEBUG) console.error('[wa] closed', code, cu.lastDisconnect?.error?.message)
+      const errObj: any = cu.lastDisconnect?.error
+      const code: number | undefined = errObj?.output?.statusCode
+      const msg = errObj?.message ?? 'closed'
+      if (this.retry < 4 || code !== this.lastCloseCode || this.retry % 10 === 0) {
+        logError('wa-close', new Error(`code=${code ?? 'none'} retry=${this.retry} ${msg}`))
+      }
+      this.lastCloseCode = code
       if (this.stopped) return
-      if (code === DisconnectReason.loggedOut) {
+      // Unlinked, forbidden or multidevice mismatch: wipe stale auth and present a fresh QR code
+      if (
+        code === DisconnectReason.loggedOut ||
+        code === DisconnectReason.forbidden ||
+        code === DisconnectReason.multideviceMismatch ||
+        code === 419
+      ) {
         await this.resetSession()
         return
       }
+      // 405 / 400: WhatsApp rejected our cached protocol version → clear and fetch the current WA Web version immediately
+      if (code === 405 || code === 400) {
+        this.forceVersionRefresh = true
+        this.store.meta.waVersion = undefined
+        this.store.markMeta()
+      }
+      // 500 badSession: drop in-memory Signal key cache so corrupt cached state can't poison retries
+      if (code === DisconnectReason.badSession) {
+        this.keyCache = undefined
+        this.badSessionStreak++
+        if (this.badSessionStreak >= 6) {
+          logError('wa-close', new Error('badSession persisted 6 times in a row, resetting session to QR'))
+          this.badSessionStreak = 0
+          await this.resetSession()
+          return
+        }
+      }
       this.setConn('reconnecting')
-      const delay = code === DisconnectReason.restartRequired ? 0 : Math.min(30_000, [800, 2000, 4000, 8000, 15000][this.retry] ?? 30_000)
+      const delay =
+        code === DisconnectReason.restartRequired
+          ? 0
+          : code === 405 || code === 400
+            ? 1000
+            : code === DisconnectReason.connectionReplaced
+              ? 12_000
+              : Math.min(25_000, [800, 2000, 4000, 8000, 15000][this.retry] ?? 25_000)
       this.retry++
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
       this.reconnectTimer = setTimeout(() => void this.connect(), delay)
     }
   }
 
-  /** used after power resume / network change */
-  nudge() {
-    if (this.conn === 'reconnecting' && this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer)
+  /** used after power resume / network change, or when the user clicks "Tentar agora" */
+  nudge(force = false) {
+    if (this.stopped) return
+    if (force || this.conn === 'reconnecting' || this.conn === 'connecting') {
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+      this.retry = 0
+      if (force) this.forceVersionRefresh = true
+      try {
+        this.sock?.end(undefined)
+      } catch {}
+      this.sock = undefined
+      this.setConn('reconnecting')
       void this.connect()
     }
   }
@@ -1490,6 +1725,7 @@ export class WaService implements ChatService {
   shutdown() {
     this.stopped = true
     this.stopCatchupTimer()
+    if (this.cipherSweepTimer) clearTimeout(this.cipherSweepTimer)
     for (const t of this.markReadTimers.values()) clearTimeout(t)
     this.markReadTimers.clear()
     this.store.flush()
@@ -1506,6 +1742,12 @@ export class WaService implements ChatService {
     if (chatId && this.conn === 'open' && !isJidGroup(chatId)) void this.sock?.presenceSubscribe(chatId).catch(() => {})
   }
 
+  private hideStaleSelfCipher(chatId: string, m: WAMessage) {
+    if (!isCiphertext(m)) return false
+    if ((m as any).category === 'peer') return true
+    return this.isMe(chatId) && Date.now() - tsOf(m) > 45_000
+  }
+
   /** hover preview: the last few messages, without opening the chat (no read receipt, no history fetch, no keep-in-memory) */
   peek(chatId: string, n = 8) {
     const fav = this.favIds()
@@ -1513,7 +1755,7 @@ export class WaService implements ChatService {
     const out: WAMessage[] = []
     for (let i = all.length - 1; i >= 0 && out.length < n; i--) {
       const m = all[i]
-      if (!isInvisible(m) || (m as any)._deleted) out.push(m)
+      if ((!isInvisible(m) || (m as any)._deleted) && !this.hideStaleSelfCipher(chatId, m)) out.push(m)
     }
     return out.reverse().map((m) => this.uiMsg(chatId, m, fav))
   }
@@ -1525,8 +1767,9 @@ export class WaService implements ChatService {
       this.safe(() => this.syncPreview(chatId))
     }
     const fav = this.favIds()
-    const all = this.store.sorted(chatId).filter((m) => !isInvisible(m) || (m as any)._deleted)
-    if (!beforeTs) this.safe(() => this.retryPlaceholders(chatId, all))
+    const rawAll = this.store.sorted(chatId)
+    if (!beforeTs) this.safe(() => this.retryPlaceholders(chatId, rawAll))
+    const all = rawAll.filter((m) => (!isInvisible(m) || (m as any)._deleted) && !this.hideStaleSelfCipher(chatId, m))
     let end = all.length
     if (beforeTs) {
       end = all.findIndex((m) => tsOf(m) >= beforeTs)

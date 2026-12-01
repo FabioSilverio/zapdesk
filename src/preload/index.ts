@@ -50,6 +50,7 @@ const api: ZapApi = {
   setPin: inv('setPin') as ZapApi['setPin'],
   unlock: inv('unlock') as ZapApi['unlock'],
   lockNow: inv('lockNow') as ZapApi['lockNow'],
+  reconnect: () => ipcRenderer.send('reconnect'),
   activity: () => ipcRenderer.send('activity'),
   logout: inv('logout') as ZapApi['logout'],
   forgotPin: inv('forgotPin') as ZapApi['forgotPin'],

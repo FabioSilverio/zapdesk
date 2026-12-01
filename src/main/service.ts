@@ -30,7 +30,7 @@ export interface ChatService {
   startTimers(): void
   destroy(logout: boolean): Promise<void>
   shutdown(): void
-  nudge(): void
+  nudge(force?: boolean): void
   logout(): Promise<void>
   pairingCode(phone: string): Promise<string>
   setOnline(on: boolean): Promise<void>

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { timed } from './perf'
-import { BufferJSON, type WAMessage } from 'baileys'
+import { BufferJSON, normalizeMessageContent, proto, type WAMessage } from 'baileys'
 import type { Reminder, ScheduledMsg, Settings } from '@shared/types'
 
 export interface ChatRec {
@@ -298,10 +298,15 @@ export class Store {
     const prev = b.msgs.get(id)
     const isNew = !prev
     if (prev) {
+      const prevHasContent = !!normalizeMessageContent(prev.message ?? undefined)
+      const nextHasContent = !!normalizeMessageContent(m.message ?? undefined)
+      const nextIsCipher = !nextHasContent && (m.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT || (m.messageStubType as any) === 'CIPHERTEXT')
+      // never let a late undecrypted CIPHERTEXT duplicate overwrite or taint an already-decrypted message
+      if (prevHasContent && nextIsCipher) return false
       // keep local extras (edits, status) when a duplicate arrives
       const merged: any = { ...prev, ...m, message: m.message ?? prev.message, status: Math.max(prev.status ?? 0, m.status ?? 0) }
       // a CIPHERTEXT placeholder just got its real decrypted message: drop the stale decryption-error stub
-      if (m.message && !m.messageStubType) {
+      if (nextHasContent) {
         delete merged.messageStubType
         delete merged.messageStubParameters
       }

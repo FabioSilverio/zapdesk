@@ -1177,15 +1177,28 @@ export class WaService implements ChatService {
   private logger() {
     const self = this
     const noop = () => {}
+    // ZAP_DEBUG=2: Baileys' own info/warn lines (message text + a few plain fields, never key material)
+    const verbose = process.env.ZAP_DEBUG === '2'
+    const brief = (obj: any) => {
+      if (!obj || typeof obj !== 'object') return ''
+      const out: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(obj)) if (['string', 'number', 'boolean'].includes(typeof v) && String(v).length < 80) out[k] = v
+      if (obj.err?.message) out.err = obj.err.message
+      if (obj.error?.message) out.err = obj.error.message
+      return JSON.stringify(out)
+    }
+    const say = (lvl: string) => (obj: any, msg?: string) => {
+      if (verbose) console.error(`[wa:${lvl}]`, typeof obj === 'string' ? obj : (msg ?? ''), typeof obj === 'string' ? '' : brief(obj))
+    }
     const make = (): any => ({
-      level: 'info',
+      level: verbose ? 'debug' : 'info',
       child: () => make(),
       trace: noop,
-      info: noop,
+      info: say('info'),
       debug(obj: any, msg?: string) {
         if (msg === 'unprocessable update') self.onSyncAction(obj)
       },
-      warn: noop,
+      warn: say('warn'),
       error(obj: any, msg?: string) {
         if (process.env.ZAP_DEBUG) console.error('[wa]', msg ?? '', obj?.err?.message ?? obj?.message ?? '')
       },
@@ -1296,8 +1309,21 @@ export class WaService implements ChatService {
     ;(sock.ws as any).on?.('CB:success', (node: any) => this.setServerTime(Number(node?.attrs?.t)))
     // after hours/days off, WhatsApp first says how much is waiting, then delivers it one by one (slow):
     // show "Recebendo mensagens… 340 de 1200" instead of a frozen-looking list
-    ;(sock.ws as any).on?.('CB:ib,,offline_preview', (node: any) => sock === this.sock && this.safe(() => this.startCatchup(node)))
+    ;(sock.ws as any).on?.('CB:ib,,offline_preview', (node: any) => {
+      if (process.env.ZAP_DEBUG) console.error('[wa:offline_preview]', JSON.stringify(node?.content?.[0]?.attrs ?? node?.attrs))
+      if (sock === this.sock) this.safe(() => this.startCatchup(node))
+    })
+    if (process.env.ZAP_DEBUG === '2') {
+      let n = 0
+      ;(sock.ws as any).on?.('CB:message', (node: any) => {
+        n++
+        const a = node?.attrs ?? {}
+        const enc = Array.isArray(node?.content) ? node.content.filter((c: any) => c?.tag === 'enc').map((c: any) => c.attrs?.type).join('+') : ''
+        console.error('[wa:recv]', n, a.id, a.from, a.participant ?? '', a.type, enc, a.category ?? '', 'offline=' + !!a.offline)
+      })
+    }
     ;(sock.ws as any).on?.('CB:ib,,offline', () => sock === this.sock && this.safe(() => this.catchupDelivered()))
+    this.pullOfflineBatches(sock)
     // Archive/mute/pin flags of the first app-state sync (and resyncs) come as "conditional" chat updates that
     // Baileys keeps buffered forever when the chat isn't in the same history batch. Catch them at the source.
     const rawEmit = sock.ev.emit.bind(sock.ev)
@@ -1332,6 +1358,15 @@ export class WaService implements ChatService {
 
     sock.ev.on('creds.update', saveCreds)
     sock.ev.process(async (events) => {
+      if (process.env.ZAP_DEBUG) {
+        const parts = Object.entries(events).map(([k, v]: [string, any]) => {
+          if (k === 'connection.update') return `conn=${JSON.stringify({ c: v.connection, p: v.receivedPendingNotifications, code: v.lastDisconnect?.error?.output?.statusCode })}`
+          if (k === 'messages.upsert') return `upsert:${v.type}:${v.messages.length}:newest=${new Date(Math.max(...v.messages.map((m: any) => Number(m.messageTimestamp) || 0)) * 1000).toISOString()} ids=${v.messages.map((m: any) => m.key?.id).join(',')}`
+          if (k === 'messaging-history.set') return `history:${v.syncType}:${v.messages.length}msgs:${v.chats.length}chats:p${v.progress}`
+          return `${k}:${Array.isArray(v) ? v.length : 1}`
+        })
+        console.error('[wa:ev]', sock === this.sock ? '' : '(stale)', parts.join(' '))
+      }
       if (sock !== this.sock) return
       try {
         await this.handleEvents(events, sock)
@@ -1483,6 +1518,49 @@ export class WaService implements ChatService {
   }
 
   // ---------- catching up after being offline ----------
+
+  /**
+   * WhatsApp hands out what piled up while the app was closed in batches of 100 stanzas (messages + receipts +
+   * notifications) and waits for the client to ask for the next batch. Baileys asks once, when the preview
+   * arrives, and never again: after a day off only the first ~100 came in, the rest — and every NEW message,
+   * which queues behind them — stayed on the server until the next reconnect, which pulled 100 more.
+   * Here: while WhatsApp hasn't said "that's all" (ib/offline), whenever the offline flow goes quiet, ask for
+   * the next batch.
+   */
+  private pullOfflineBatches(sock: WASocket) {
+    const ws = sock.ws as any
+    if (!ws?.on) return
+    let preview = false
+    let done = false
+    let lastStanza = 0
+    let lastAsk = 0
+    let asks = 0
+    const seen = (node: any) => {
+      if (node?.attrs?.offline !== undefined) lastStanza = Date.now()
+    }
+    for (const tag of ['CB:message', 'CB:receipt', 'CB:notification', 'CB:call']) ws.on(tag, seen)
+    ws.on('CB:ib,,offline_preview', () => {
+      preview = true
+      lastStanza = lastAsk = Date.now() // Baileys itself asks for the first batch
+    })
+    ws.on('CB:ib,,offline', () => {
+      done = true
+    })
+    const timer = setInterval(() => {
+      if (sock !== this.sock || done || this.stopped) return clearInterval(timer)
+      if (!preview) return
+      const now = Date.now()
+      // quiet for 1.5 s (the batch is in) and not asked in the last 1.5 s
+      if (now - lastStanza < 1500 || now - lastAsk < 1500) return
+      lastAsk = now
+      asks++
+      if (process.env.ZAP_DEBUG) console.error('[wa:offline_batch] asking for more #' + asks)
+      void (sock as any)
+        .sendNode({ tag: 'ib', attrs: {}, content: [{ tag: 'offline_batch', attrs: { count: '100' } }] })
+        .catch(() => {})
+    }, 500)
+    timer.unref?.()
+  }
 
   private catchup?: { total: number; got: number; delivered: boolean; last: number; shown: number; timer?: NodeJS.Timeout }
 

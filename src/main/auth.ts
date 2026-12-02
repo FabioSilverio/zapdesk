@@ -23,6 +23,13 @@ function locked<T>(file: string, fn: () => Promise<T>): Promise<T> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+// ZAP_DEBUG=2: how much time the key files cost (the backlog after days off is decrypted one message at a time)
+const stats = { reads: 0, readMs: 0, writes: 0, writeMs: 0, renameRetries: 0, fallbacks: 0, maxWriteMs: 0 }
+if (process.env.ZAP_DEBUG === '2')
+  setInterval(() => {
+    console.error('[auth:stats]', JSON.stringify(stats))
+  }, 10_000).unref()
+
 async function writeAtomic(file: string, text: string) {
   const tmp = file + '.tmp'
   await fs.writeFile(tmp, text)
@@ -34,10 +41,12 @@ async function writeAtomic(file: string, text: string) {
     } catch (err) {
       if (i >= 4) {
         // last resort: the old in-place write (better than losing the update)
+        stats.fallbacks++
         await fs.writeFile(file, text)
         await fs.rm(tmp, { force: true }).catch(() => {})
         return
       }
+      stats.renameRetries++
       await sleep(30 * (i + 1))
     }
   }
@@ -62,11 +71,24 @@ export async function useAtomicAuthState(
   const at = (name: string) => path.join(folder, fixFileName(name))
   const write = (data: unknown, name: string) => {
     const file = at(name)
-    return locked(file, () => writeAtomic(file, JSON.stringify(data, BufferJSON.replacer)))
+    return locked(file, async () => {
+      const t = performance.now()
+      await writeAtomic(file, JSON.stringify(data, BufferJSON.replacer))
+      const ms = performance.now() - t
+      stats.writes++
+      stats.writeMs += ms
+      stats.maxWriteMs = Math.max(stats.maxWriteMs, Math.round(ms))
+    })
   }
   const read = (name: string) => {
     const file = at(name)
-    return locked(file, () => readJsonFile(file))
+    return locked(file, async () => {
+      const t = performance.now()
+      const v = await readJsonFile(file)
+      stats.reads++
+      stats.readMs += performance.now() - t
+      return v
+    })
   }
   const remove = (name: string) => {
     const file = at(name)

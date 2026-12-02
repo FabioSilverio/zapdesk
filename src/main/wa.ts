@@ -1200,6 +1200,7 @@ export class WaService implements ChatService {
       },
       warn: say('warn'),
       error(obj: any, msg?: string) {
+        if (msg === 'failed to decrypt message') self.diag.decryptFails++
         if (process.env.ZAP_DEBUG) console.error('[wa]', msg ?? '', obj?.err?.message ?? obj?.message ?? '')
       },
       fatal(obj: any, msg?: string) {
@@ -1417,6 +1418,12 @@ export class WaService implements ChatService {
       }
       if (up) for (const m of up.messages) this.safe(() => this.ingest(m, up.type === 'notify' ? 'notify' : 'append'))
       if (up && up.type !== 'notify' && this.catchup) this.catchupGot(up.messages.length)
+      if (up) this.diagUpsert(up.type === 'notify' ? 'notify' : 'append', up.messages)
+      if (hist) this.diagUpsert('history', hist.messages)
+      if (events['connection.update']?.receivedPendingNotifications) {
+        this.diag.pendingDoneAt = Date.now()
+        this.note(`backlog done in ${Math.round((Date.now() - this.diag.lastOpenAt) / 1000)}s · received ${this.diag.append} late + ${this.diag.notify} live · asked ${this.diag.batchAsks} extra batches`)
+      }
       const readByChat = new Map<string, string[]>()
       const readHere = (chatId: string, id: string) => readByChat.set(chatId, [...(readByChat.get(chatId) ?? []), id])
       if (events['messages.update']) {
@@ -1517,6 +1524,76 @@ export class WaService implements ChatService {
     }
   }
 
+  // ---------- diagnostics: what the sync did, without any message content ----------
+
+  diag = {
+    startedAt: Date.now(),
+    opens: 0,
+    lastOpenAt: 0,
+    closes: [] as { at: string; code: number | null; msg: string }[],
+    preview: null as null | Record<string, unknown>,
+    batchAsks: 0,
+    offlineDoneAt: 0,
+    pendingDoneAt: 0,
+    notify: 0,
+    append: 0,
+    history: 0,
+    lastNotifyAt: 0,
+    newestSeen: 0,
+    decryptFails: 0
+  }
+  private heartbeat?: NodeJS.Timeout
+
+  /** one line in zapdesk.log (sync lifecycle only; never message text or names) */
+  private note(text: string) {
+    logError('sync', text)
+    if (!this.heartbeat) {
+      // every 30 min: is anything still coming in?
+      this.heartbeat = setInterval(() => {
+        if (this.stopped) return
+        const d = this.diag
+        this.note(
+          `alive · conn=${this.conn} · live ${d.notify} · late ${d.append} · newest ${d.newestSeen ? new Date(d.newestSeen).toISOString() : '-'} · decrypt fails ${d.decryptFails}`
+        )
+      }, 30 * 60_000)
+      this.heartbeat.unref?.()
+    }
+  }
+
+  private diagUpsert(kind: 'notify' | 'append' | 'history', msgs: WAMessage[]) {
+    this.diag[kind] += msgs.length
+    if (kind === 'notify') this.diag.lastNotifyAt = Date.now()
+    for (const m of msgs) this.diag.newestSeen = Math.max(this.diag.newestSeen, tsOf(m))
+  }
+
+  diagnostics() {
+    const d = this.diag
+    const iso = (t: number) => (t ? new Date(t).toISOString() : null)
+    const chats = [...this.store.chats.values()]
+    const newestChat = chats.reduce((mx, c) => Math.max(mx, c.ts || 0), 0)
+    return {
+      conn: this.conn,
+      connSince: iso(this.connSince),
+      device: this.me?.id ? this.me.id.replace(/^\d+/, '•••') : null,
+      protocol: this.store.meta.waVersion?.join('.') ?? null,
+      runningSince: iso(d.startedAt),
+      opens: d.opens,
+      lastOpen: iso(d.lastOpenAt),
+      closes: d.closes,
+      serverBacklog: d.preview,
+      extraBatchesAsked: d.batchAsks,
+      backlogDelivered: iso(d.offlineDoneAt),
+      backlogDone: iso(d.pendingDoneAt),
+      received: { live: d.notify, late: d.append, history: d.history },
+      lastLiveMessage: iso(d.lastNotifyAt),
+      newestMessageSeen: iso(d.newestSeen),
+      newestChatInList: iso(newestChat),
+      decryptFails: d.decryptFails,
+      catchup: this.catchup ? { got: this.catchup.got, total: this.catchup.total } : null,
+      chats: chats.length
+    }
+  }
+
   // ---------- catching up after being offline ----------
 
   /**
@@ -1539,12 +1616,16 @@ export class WaService implements ChatService {
       if (node?.attrs?.offline !== undefined) lastStanza = Date.now()
     }
     for (const tag of ['CB:message', 'CB:receipt', 'CB:notification', 'CB:call']) ws.on(tag, seen)
-    ws.on('CB:ib,,offline_preview', () => {
+    ws.on('CB:ib,,offline_preview', (node: any) => {
       preview = true
       lastStanza = lastAsk = Date.now() // Baileys itself asks for the first batch
+      const a = (Array.isArray(node?.content) ? node.content[0]?.attrs : node?.attrs) ?? {}
+      this.diag.preview = { at: Date.now(), ...a }
+      this.note(`waiting on server: ${a.message ?? '?'} messages, ${a.receipt ?? '?'} receipts, ${a.notification ?? '?'} notifications`)
     })
     ws.on('CB:ib,,offline', () => {
       done = true
+      this.diag.offlineDoneAt = Date.now()
     })
     const timer = setInterval(() => {
       if (sock !== this.sock || done || this.stopped) return clearInterval(timer)
@@ -1554,6 +1635,7 @@ export class WaService implements ChatService {
       if (now - lastStanza < 1500 || now - lastAsk < 1500) return
       lastAsk = now
       asks++
+      this.diag.batchAsks++
       if (process.env.ZAP_DEBUG) console.error('[wa:offline_batch] asking for more #' + asks)
       void (sock as any)
         .sendNode({ tag: 'ib', attrs: {}, content: [{ tag: 'offline_batch', attrs: { count: '100' } }] })
@@ -1640,6 +1722,7 @@ export class WaService implements ChatService {
   async destroy(logout: boolean) {
     this.stopped = true
     this.stopCatchupTimer()
+    if (this.heartbeat) clearInterval(this.heartbeat)
     if (this.cipherSweepTimer) clearTimeout(this.cipherSweepTimer)
     if (this.timer) clearInterval(this.timer)
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
@@ -1659,6 +1742,9 @@ export class WaService implements ChatService {
       this.setConn('qr', qr)
     }
     if (cu.connection === 'open') {
+      this.diag.opens++
+      this.diag.lastOpenAt = Date.now()
+      this.note(`open · protocol ${(this.store.meta.waVersion ?? []).join('.') || 'default'}`)
       this.retry = 0
       this.badSessionStreak = 0
       this.lastCloseCode = undefined
@@ -1699,6 +1785,7 @@ export class WaService implements ChatService {
       const errObj: any = cu.lastDisconnect?.error
       const code: number | undefined = errObj?.output?.statusCode
       const msg = errObj?.message ?? 'closed'
+      this.diag.closes = [...this.diag.closes, { at: new Date().toISOString(), code: code ?? null, msg: String(msg).slice(0, 60) }].slice(-12)
       if (this.retry < 4 || code !== this.lastCloseCode || this.retry % 10 === 0) {
         logError('wa-close', new Error(`code=${code ?? 'none'} retry=${this.retry} ${msg}`))
       }

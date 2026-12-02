@@ -405,6 +405,8 @@ export interface ZapApi {
   forgotPin(): Promise<void>
   pairingCode(phone: string): Promise<string>
   resyncStickers(): Promise<void>
+  /** sync report (no message content) to paste when something doesn't arrive */
+  diagnostics(): Promise<string>
   favSticker(chatId: string, msgId: string, fav: boolean): Promise<void>
   removeSticker(stickerId: string): Promise<void>
   openMedia(chatId: string, msgId: string): Promise<void>

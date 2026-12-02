@@ -56,6 +56,7 @@ const api: ZapApi = {
   forgotPin: inv('forgotPin') as ZapApi['forgotPin'],
   pairingCode: inv('pairingCode') as ZapApi['pairingCode'],
   resyncStickers: inv('resyncStickers') as ZapApi['resyncStickers'],
+  diagnostics: inv('diagnostics') as ZapApi['diagnostics'],
   favSticker: inv('favSticker') as ZapApi['favSticker'],
   removeSticker: inv('removeSticker') as ZapApi['removeSticker'],
   openMedia: inv('openMedia') as ZapApi['openMedia'],

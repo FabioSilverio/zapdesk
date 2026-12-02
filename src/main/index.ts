@@ -983,6 +983,24 @@ function registerIpc() {
   })
   ipcMain.handle('pairingCode', (_e, phone: string) => wa.pairingCode(phone))
   ipcMain.handle('resyncStickers', () => wa.resyncStickers())
+  ipcMain.handle('diagnostics', () => {
+    const accounts = [...live.values()].map((a) => ({
+      kind: a.wa.kind,
+      conn: a.wa.conn,
+      ...(typeof (a.wa as any).diagnostics === 'function' ? (a.wa as any).diagnostics() : {})
+    }))
+    // the sync/connection lines of the log (errors and lifecycle only — no message text is ever logged)
+    let logTail: string[] = []
+    try {
+      logTail = fs
+        .readFileSync(logFile, 'utf8')
+        .split(/\r?\n/)
+        .filter((l) => /^\d{4}-.*\[(sync|wa-close|watchdog|connect|events|ingest|uncaught|unhandled|main-blocked|update)\]/.test(l))
+        .slice(-60)
+        .map((l) => l.slice(0, 220))
+    } catch {}
+    return JSON.stringify({ app: app.getVersion(), at: new Date().toISOString(), windows: process.getSystemVersion(), accounts, log: logTail }, null, 1)
+  })
   ipcMain.handle('favSticker', (_e, chatId: string, msgId: string, fav: boolean) => wa.favSticker(chatId, msgId, fav))
   ipcMain.handle('removeSticker', (_e, id: string) => wa.removeSticker(id))
   ipcMain.handle('openMedia', async (_e, chatId: string, msgId: string) => {

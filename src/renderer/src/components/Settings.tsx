@@ -152,6 +152,29 @@ function UpdatesSection() {
           </button>
         )}
       </Row>
+      <Row label="Mensagens não chegam?" hint="Reconecta e puxa de novo tudo o que ficou no servidor do WhatsApp">
+        <button
+          className="btn"
+          onClick={() => {
+            zap.reconnect()
+            toast('Reconectando e buscando o que faltou…')
+          }}
+        >
+          Sincronizar agora
+        </button>
+      </Row>
+      <Row label="Diagnóstico" hint="Copia um relatório da conexão (sem nenhuma mensagem nem nome) pra colar no suporte">
+        <button
+          className="btn"
+          onClick={async () => {
+            const text = await zap.diagnostics().catch((e) => 'erro: ' + String(e))
+            await navigator.clipboard.writeText(text)
+            toast('Diagnóstico copiado — é só colar')
+          }}
+        >
+          Copiar diagnóstico
+        </button>
+      </Row>
     </>
   )
 }

@@ -1,6 +1,6 @@
 {
   "name": "zapdesk",
-  "version": "1.2.27",
+  "version": "1.2.28",
   "description": "Cliente WhatsApp compacto pra Windows",
   "main": "out/main/index.js",
   "scripts": {

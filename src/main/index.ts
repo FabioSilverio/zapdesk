@@ -303,7 +303,10 @@ function applyZoom() {
   const auto = a.autoScale ? Math.min(Math.max(1, Math.min(w / 1080, h / 700)), 2) : 1
   const f = Math.round(Math.min(2.5, Math.max(0.6, auto * (a.zoom || 1))) * 100) / 100
   if (Math.abs(win.webContents.getZoomFactor() - f) > 0.004) win.webContents.setZoomFactor(f)
-  win.setTitleBarOverlay({ color: '#00000000', symbolColor: chromeSymbol, height: Math.round(38 * f) })
+  // the page learns its zoom so bars and icons can stay near normal size while text grows (styles.css --chrome)
+  void win.webContents.executeJavaScript(`document.documentElement.style.setProperty('--z','${f}')`).catch(() => {})
+  const chrome = f > 1 ? 1 + (f - 1) * 0.35 : f
+  win.setTitleBarOverlay({ color: '#00000000', symbolColor: chromeSymbol, height: Math.round(38 * chrome) })
 }
 const scheduleZoom = () => {
   if (zoomTimer) return
@@ -372,7 +375,10 @@ function createWindow(show: boolean) {
   win.on('maximize', applyZoom)
   win.on('unmaximize', applyZoom)
   // keep Chromium's own Ctrl+wheel zoom from fighting ours
-  win.webContents.on('did-finish-load', () => void win?.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {}))
+  win.webContents.on('did-finish-load', () => {
+    void win?.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {})
+    applyZoom()
+  })
   win.webContents.on('zoom-changed', (_e, dir) => {
     const a = config.meta.settings.appearance
     a.zoom = Math.round(Math.min(1.6, Math.max(0.7, (a.zoom || 1) + (dir === 'in' ? 0.05 : -0.05))) * 100) / 100

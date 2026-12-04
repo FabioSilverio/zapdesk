@@ -37,6 +37,7 @@ import { Store, tsOf, type ChatRec, type StickerRec } from './store'
 import { contentOf, encryptPollVote, extractUrls, isCiphertext, isInvisible, isRevokeStub, pollCreationOf, pollOptionHash, previewOf, putPollVote, stickerIdOf, stubTextOf, toUi, unwrapEdit, voicePreview } from './normalize'
 import { getLinkMeta } from './links'
 import { useAtomicAuthState } from './auth'
+import { formatPhoneDigits, phoneForCopy } from '@shared/phone'
 
 const BATCH_MS = 40
 const PAGE = 60
@@ -1304,6 +1305,16 @@ export class WaService implements ChatService {
       cachedGroupMetadata: async (jid) => this.groups.get(jid)
     })
     this.sock = sock
+    // One lock for ALL encryption work. Baileys locks sending by your own id but decrypting by the sender's id,
+    // so a reply arriving while you sent (typing fast in a live conversation) ran both at once on the same
+    // session: each saved its own copy and the later save erased the other's ratchet step. The next message
+    // then went out with a reused key and the other phone couldn't open it ("Aguardando mensagem" /
+    // "não é compatível"). Nested work keeps reusing the open transaction, so one key can't deadlock.
+    const txKeys = (sock as any).authState?.keys
+    if (txKeys?.transaction) {
+      const tx = txKeys.transaction.bind(txKeys)
+      txKeys.transaction = (work: () => Promise<unknown>) => tx(work, 'zapdesk-signal')
+    }
     ;(sock as any)._authState = state
     // WhatsApp's own clock at login: a PC whose clock is off stamped what you sent in the past/future and it
     // landed above the messages you were answering (received ones carry the server's time)
@@ -1422,7 +1433,7 @@ export class WaService implements ChatService {
       if (hist) this.diagUpsert('history', hist.messages)
       if (events['connection.update']?.receivedPendingNotifications) {
         this.diag.pendingDoneAt = Date.now()
-        this.note(`backlog done in ${Math.round((Date.now() - this.diag.lastOpenAt) / 1000)}s · received ${this.diag.append} late + ${this.diag.notify} live · asked ${this.diag.batchAsks} extra batches`)
+        this.note(`backlog done in ${Math.round((Date.now() - Number(this.diag.preview?.at ?? this.diag.lastOpenAt)) / 1000)}s · received ${this.diag.append} late + ${this.diag.notify} live · asked ${this.diag.batchAsks} extra batches`)
       }
       const readByChat = new Map<string, string[]>()
       const readHere = (chatId: string, id: string) => readByChat.set(chatId, [...(readByChat.get(chatId) ?? []), id])
@@ -2074,7 +2085,24 @@ export class WaService implements ChatService {
     this.emit({ type: 'msgsRemoved', chatId, ids: [msgId] })
   }
 
-  async send(chatId: string, text: string, quotedId?: string, opts?: { noPreview?: boolean }) {
+  /** messages to one chat leave one at a time and in the order you sent them (a link preview no longer lets a later message overtake) */
+  private sendChains = new Map<string, Promise<unknown>>()
+  private inOrder<T>(chatId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.sendChains.get(chatId) ?? Promise.resolve()
+    const run = prev.then(fn, fn)
+    const tail = run.catch(() => {})
+    this.sendChains.set(chatId, tail)
+    void tail.then(() => {
+      if (this.sendChains.get(chatId) === tail) this.sendChains.delete(chatId)
+    })
+    return run
+  }
+
+  send(chatId: string, text: string, quotedId?: string, opts?: { noPreview?: boolean }) {
+    return this.inOrder(chatId, () => this.sendNow(chatId, text, quotedId, opts))
+  }
+
+  private async sendNow(chatId: string, text: string, quotedId?: string, opts?: { noPreview?: boolean }) {
     const content: any = { text }
     const m = firstUrl(text)
     if (m && this.store.meta.settings.linkPreviews && !opts?.noPreview) {
@@ -2098,7 +2126,11 @@ export class WaService implements ChatService {
    * Files on disk are streamed straight from the path (no 2 GB buffer in memory).
    * WhatsApp's own limits: 2 GB per file. Very large photos/videos go as documents so they arrive untouched.
    */
-  async sendFiles(chatId: string, files: { name: string; mime: string; path?: string; data?: Buffer }[], caption?: string) {
+  sendFiles(chatId: string, files: { name: string; mime: string; path?: string; data?: Buffer }[], caption?: string) {
+    return this.inOrder(chatId, () => this.sendFilesNow(chatId, files, caption))
+  }
+
+  private async sendFilesNow(chatId: string, files: { name: string; mime: string; path?: string; data?: Buffer }[], caption?: string) {
     this.requireOpen()
     for (const f of files) {
       const size = f.path ? fs.statSync(f.path).size : (f.data?.length ?? 0)
@@ -2256,7 +2288,7 @@ export class WaService implements ChatService {
       savedName: c?.name || c?.verifiedName || undefined,
       pushName: c?.notify || pushName || undefined,
       phone: digits ? formatPhone(digits + '@s.whatsapp.net') : undefined,
-      phoneRaw: digits ? '+' + digits : undefined
+      phoneRaw: digits ? phoneForCopy(digits) : undefined
     }
   }
 
@@ -2697,14 +2729,7 @@ export function firstUrl(text: string): { url: string; matched: string } | null 
 export function formatPhone(jid: string): string {
   const num = jid.split('@')[0].split(':')[0]
   if (jid.endsWith('@lid')) return '~' + num.slice(-4)
-  if (num.startsWith('55') && (num.length === 12 || num.length === 13)) {
-    const ddd = num.slice(2, 4)
-    const rest = num.slice(4)
-    const a = rest.length === 9 ? rest.slice(0, 5) : rest.slice(0, 4)
-    const b = rest.slice(a.length)
-    return `+55 ${ddd} ${a}-${b}`
-  }
-  return '+' + num
+  return formatPhoneDigits(num)
 }
 
 /** bytes as stored: Uint8Array live, base64 string or {type:'Buffer', data} once read back from disk */

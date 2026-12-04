@@ -19,6 +19,11 @@
   --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
   --font-size: 14px;
   --sidebar-w: 264px;
+  /* page zoom (set by the main process). Zooming in should make what you READ bigger — messages, names,
+     previews — not the frame around it: bars, icons and the sidebar grow only a third as much. */
+  --z: 1;
+  --z-in: max(1, var(--z));
+  --chrome: calc((1 + (var(--z-in) - 1) * 0.35) / var(--z-in));
   --r: 12px;
   --r-bubble: 18px;
   --r-sm: 8px;
@@ -267,7 +272,7 @@ kbd {
 
 /* ---------- sidebar ---------- */
 .sidebar {
-  width: var(--sidebar-w);
+  width: calc(var(--sidebar-w) * var(--chrome));
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -4678,4 +4683,17 @@ button.pc-row:hover .pc-copy,
   box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
   -webkit-backdrop-filter: blur(22px) saturate(170%);
   backdrop-filter: blur(22px) saturate(170%);
+}
+
+/* ---------- zoom: the frame stays near its normal size (see --chrome) ---------- */
+.side-head,
+.folder-tabs,
+.arch-bar,
+.side-foot,
+.conn-pill,
+.sync-label,
+.chat-head,
+.composer > .icon-btn,
+.composer > .send-btn {
+  zoom: var(--chrome);
 }

@@ -2,6 +2,7 @@
 // notifications, PIN lock, transcription, hover preview, themes… all work the same on it.
 // Messages are kept in the same Store (one JSON per chat) as "records" carrying a ready UiMessage.
 import { app } from 'electron'
+import { formatPhoneDigits, phoneForCopy } from '@shared/phone'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -1196,8 +1197,8 @@ export class TgService implements ChatService {
       id,
       name: c?.name || this.store.chats.get(id)?.name || pushName || 'Contato',
       savedName: c?.name || undefined,
-      phone: digits ? '+' + digits : undefined,
-      phoneRaw: digits ? '+' + digits : undefined
+      phone: digits ? formatPhoneDigits(digits) : undefined,
+      phoneRaw: digits ? phoneForCopy(digits) : undefined
     }
   }
 

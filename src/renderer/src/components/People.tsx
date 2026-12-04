@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { PersonInfo, UiMessage } from '@shared/types'
+import { formatPhoneDigits, phoneForCopy } from '@shared/phone'
 import { getState, openChat, setState, toast, zap } from '../state'
 import { Avatar } from './Avatar'
 import { Check, Copy, PhotoIcon, Reply } from './icons'
@@ -9,7 +10,7 @@ import { Check, Copy, PhotoIcon, Reply } from './icons'
 export const MentionCtx = createContext<UiMessage['mentions']>(undefined)
 
 const isPhoneJid = (id: string) => id.endsWith('@s.whatsapp.net')
-export const phoneOf = (id: string) => (isPhoneJid(id) ? '+' + id.split('@')[0] : undefined)
+export const phoneOf = (id: string) => (isPhoneJid(id) ? formatPhoneDigits(id.split('@')[0]) : undefined)
 
 /** opens (or starts) the 1:1 chat with someone; numbers are checked with WhatsApp first (the extra-9 problem) */
 export async function openPerson(id: string, name?: string) {
@@ -85,7 +86,7 @@ function PersonCard({ c }: { c: CardReq }) {
     zap
       .person(c.id, c.name)
       .then((i) => alive && setInfo(i))
-      .catch(() => alive && setInfo({ id: c.id, name: c.name, phone: phoneOf(c.id), phoneRaw: phoneOf(c.id) }))
+      .catch(() => alive && setInfo({ id: c.id, name: c.name, phone: phoneOf(c.id), phoneRaw: isPhoneJid(c.id) ? phoneForCopy(c.id.split('@')[0]) : undefined }))
     return () => {
       alive = false
     }
@@ -94,8 +95,11 @@ function PersonCard({ c }: { c: CardReq }) {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const r = el.getBoundingClientRect()
-    setPos({ x: Math.max(8, Math.min(c.x, innerWidth - r.width - 8)), y: c.y + r.height + 8 > innerHeight ? Math.max(8, c.y - r.height - 6) : c.y + 6 })
+    // layout size, not the on-screen box (the entrance animation starts it slightly scaled down)
+    const r = { width: el.offsetWidth, height: el.offsetHeight }
+    // from the header: centred under the name (its real width, whatever the zoom); elsewhere: from the click
+    const x = c.header ? c.x - r.width / 2 : c.x
+    setPos({ x: Math.max(8, Math.min(x, innerWidth - r.width - 8)), y: c.y + r.height + 8 > innerHeight ? Math.max(8, c.y - r.height - 6) : c.y + 6 })
   }, [c.x, c.y, info])
   const id = info?.id ?? c.id
   const name = info?.name || c.name
@@ -106,7 +110,8 @@ function PersonCard({ c }: { c: CardReq }) {
     <motion.div
       ref={ref}
       className="person-card"
-      style={{ left: pos.x, top: pos.y }}
+      // grows out of what was clicked (the name above it), not from its own middle
+      style={{ left: pos.x, top: pos.y, transformOrigin: c.header ? 'top center' : 'top left' }}
       initial={{ opacity: 0, scale: 0.96, y: -4 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.97 }}

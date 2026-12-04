@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useAnimationControls } from 'motion/react'
 import { Virtuoso } from 'react-virtuoso'
 import type { UiChat } from '@shared/types'
+import { formatPhoneDigits } from '@shared/phone'
 import { getState, openChat, openChatMedia, orderedChats, setState, toast, useStore, zap } from '../state'
 import { colorOf, initials, listTime } from '../format'
 import { Avatar } from './Avatar'
@@ -222,7 +223,7 @@ async function newChat() {
   }
   if (!getState().chats[id]) {
     setState((s) => ({
-      chats: { ...s.chats, [id]: { id, name: '+' + digits, ts: Date.now(), unread: 0, pinned: 0, muted: false, archived: false, isGroup: false } }
+      chats: { ...s.chats, [id]: { id, name: formatPhoneDigits(digits), ts: Date.now(), unread: 0, pinned: 0, muted: false, archived: false, isGroup: false } }
     }))
   }
   void openChat(id)

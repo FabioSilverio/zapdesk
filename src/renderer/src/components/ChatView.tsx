@@ -179,6 +179,15 @@ function Composer({ chat }: { chat: UiChat }) {
   const [hasSel, setHasSel] = useState(false)
   const [skipPreview, setSkipPreview] = useState<string | null>(null)
   const ta = useRef<HTMLTextAreaElement>(null)
+  // the hint after the name only when it fits on one line (zoomed in, it used to wrap and double the bar's height)
+  const [roomy, setRoomy] = useState(true)
+  useEffect(() => {
+    const el = ta.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setRoomy(el.clientWidth >= 470))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const linkUrl = firstUrl(text)
   const linkMeta = useLinkMeta(linkUrl)
   const showLink = !!linkUrl && skipPreview !== linkUrl && !!(linkMeta?.title || linkMeta?.thumb)
@@ -505,7 +514,7 @@ function Composer({ chat }: { chat: UiChat }) {
           ref={ta}
           rows={1}
           value={text}
-          placeholder={editing ? 'Edite a mensagem · Enter salva · Esc cancela' : `Mensagem para ${chat.name}  ·  / respostas rápidas  ·  ↑ edita a última`}
+          placeholder={editing ? 'Edite a mensagem · Enter salva · Esc cancela' : roomy ? `Mensagem para ${chat.name}  ·  / respostas rápidas  ·  ↑ edita a última` : `Mensagem para ${chat.name}`}
           onChange={(e) => onChange(e.target.value)}
           onBlur={() => setHasSel(false)}
           onKeyDown={(e) => {
@@ -699,7 +708,7 @@ export function ChatView({ chat, narrow }: { chat: UiChat; narrow: boolean }) {
             // 1:1: the person's card (name + full number to copy); groups: media/links/docs
             if (chat.isGroup) return setState((s) => ({ mediaOpen: !s.mediaOpen }))
             const r = e.currentTarget.getBoundingClientRect()
-            personMenu({ clientX: r.left + r.width / 2 - 140, clientY: r.bottom + 2 }, { id: chat.id, name: chat.name }, { header: true })
+            personMenu({ clientX: r.left + r.width / 2, clientY: r.bottom + 2 }, { id: chat.id, name: chat.name }, { header: true })
           }}
           onContextMenu={(e) => showMenu(e, chatMenu(chat))}
         >

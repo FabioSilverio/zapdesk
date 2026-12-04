@@ -2,6 +2,7 @@ import { FontChoices } from './FontPicker'
 import { useEffect, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import type { Appearance, Settings as S } from '@shared/types'
+import { formatPhoneDigits } from '@shared/phone'
 import { getState, setState, toast, useStore, zap } from '../state'
 import { THEMES, themeOf } from '../themes'
 import { PinSetup } from './Lock'
@@ -196,7 +197,7 @@ function AccountsSection() {
               {a.label} {a.active && <span className="acc-tag">na tela</span>}
             </b>
             <span>
-              {a.phone ? '+' + a.phone + ' · ' : ''}
+              {a.phone ? formatPhoneDigits(a.phone) + ' · ' : ''}
               {connLabel(a.conn)}
               {a.unread ? ` · ${a.unread} não lidas` : ''}
             </span>

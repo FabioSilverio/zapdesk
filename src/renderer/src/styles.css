@@ -875,7 +875,9 @@ kbd {
 .msg-col {
   display: flex;
   flex-direction: column;
-  max-width: min(78%, 580px);
+  /* like iMessage: the cap is a line length (~55 characters), not a share of the window — on a wide or
+     zoomed-in window bubbles used to stretch to 1000+ px and long texts read like a banner */
+  max-width: min(70%, 28em);
   min-width: 0;
 }
 .msg.out .msg-col {

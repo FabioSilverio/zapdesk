@@ -313,7 +313,8 @@ function Composer({ chat }: { chat: UiChat }) {
     if (!el) return
     el.style.height = '0px'
     el.style.height = Math.min(el.scrollHeight, 180) + 'px'
-  }, [text])
+    // the placeholder counts too: re-measure when it switches between the long and short hint
+  }, [text, roomy, chat.id])
 
   const stopTyping = () => {
     const t = typingRef.current

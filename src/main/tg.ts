@@ -97,7 +97,12 @@ const isMuted = (c: ChatRec) => {
 const toId = (peer: any) => 'tg:' + getPeerId(peer)
 const rawId = (chatId: string) => chatId.replace(/^tg:/, '')
 const big = (s: string | number) => bigInt(String(s))
-const heart = (e: string) => (e === '❤' ? '❤️' : e)
+/** Telegram sends some reactions without the emoji selector (❤ ✍ 🕊 ☃): add it, or Windows draws them as black text */
+const tgEmoji = (e: string) => ([...e].length === 1 && !/\p{Emoji_Presentation}/u.test(e) ? e + '\uFE0F' : e)
+/** Telegram's standard reactions, used until the server's own list arrives */
+const TG_REACTIONS = '👍 👎 ❤ 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 ❤‍🔥 🌚 🌭 💯 🤣 ⚡ 🍌 🏆 💔 🤨 😐 🍓 🍾 💋 🖕 😈 😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 🤝 ✍ 🤗 🫡 🎅 🎄 ☃ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 🤷‍♂ 🤷 🤷‍♀ 😡'
+  .split(' ')
+  .map(tgEmoji)
 const sha = (s: string) => createHash('sha1').update(s).digest('hex')
 
 function nameOf(e: any): string {
@@ -291,6 +296,8 @@ export class TgService implements ChatService {
   private get settings() {
     return this.store.meta.settings
   }
+  /** the folders as Telegram sent them (editing one = sending it back whole) */
+  private rawFilters = new Map<number, any>()
   private get folderRecs(): TgFolderRec[] {
     return ((this.store.meta as any).tgFolders ?? []) as TgFolderRec[]
   }
@@ -659,6 +666,7 @@ export class TgService implements ChatService {
       if (!(f instanceof Api.DialogFilter) && !(f instanceof Api.DialogFilterChatlist)) continue
       const title = typeof f.title === 'string' ? f.title : ((f.title as any)?.text ?? 'Pasta')
       const x = f as any
+      this.rawFilters.set(f.id, f)
       out.push({
         id: f.id,
         title,
@@ -882,7 +890,7 @@ export class TgService implements ChatService {
     const results: any[] = r?.results ?? []
     const out: Reaction[] = []
     for (const x of results) {
-      const e = x.reaction instanceof Api.ReactionEmoji ? heart(x.reaction.emoticon) : x.reaction instanceof Api.ReactionCustomEmoji ? '⭐' : undefined
+      const e = x.reaction instanceof Api.ReactionEmoji ? tgEmoji(x.reaction.emoticon) : x.reaction instanceof Api.ReactionCustomEmoji ? '⭐' : undefined
       if (!e || !x.count) continue
       const mine = x.chosenOrder !== undefined && x.chosenOrder !== null
       const by: string[] = mine ? ['me'] : []
@@ -1233,6 +1241,41 @@ export class TgService implements ChatService {
     throw new Error('O Telegram não tem mensagens favoritas — use "Mensagens salvas"')
   }
 
+  private allReactions?: string[]
+  private reactionSets = new Map<string, { at: number; list: string[] }>()
+
+  /** what this chat accepts as a reaction: Telegram's own set, which groups and channels can narrow or turn off */
+  async reactionsFor(chatId: string): Promise<string[] | null> {
+    const hit = this.reactionSets.get(chatId)
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.list
+    if (this.conn !== 'open' || !this.client) return hit?.list ?? this.allReactions ?? TG_REACTIONS
+    const client = this.client
+    try {
+      if (!this.allReactions) {
+        const res: any = await client.invoke(new Api.messages.GetAvailableReactions({ hash: 0 }))
+        const list = (res?.reactions ?? []).filter((r: any) => !r.inactive && !r.premium).map((r: any) => tgEmoji(r.reaction))
+        this.allReactions = list.length ? list : TG_REACTIONS
+      }
+      const peer = await this.peer(chatId)
+      let avail: any
+      if (peer instanceof Api.InputPeerChannel) {
+        const full: any = await client.invoke(new Api.channels.GetFullChannel({ channel: new Api.InputChannel({ channelId: peer.channelId, accessHash: peer.accessHash }) }))
+        avail = full?.fullChat?.availableReactions
+      } else if (peer instanceof Api.InputPeerChat) {
+        const full: any = await client.invoke(new Api.messages.GetFullChat({ chatId: peer.chatId }))
+        avail = full?.fullChat?.availableReactions
+      }
+      let list: string[] = this.allReactions ?? TG_REACTIONS
+      if (avail instanceof Api.ChatReactionsNone) list = []
+      else if (avail instanceof Api.ChatReactionsSome) list = avail.reactions.flatMap((r) => (r instanceof Api.ReactionEmoji ? [tgEmoji(r.emoticon)] : []))
+      this.reactionSets.set(chatId, { at: Date.now(), list })
+      return list
+    } catch (err) {
+      logError('tg reactions', err)
+      return hit?.list ?? this.allReactions ?? TG_REACTIONS
+    }
+  }
+
   starredMessages(): UiMessage[] {
     return []
   }
@@ -1331,6 +1374,7 @@ export class TgService implements ChatService {
   async chatAction(chatId: string, a: ChatAction) {
     if ('delete' in a) return this.deleteChat(chatId)
     if ('block' in a) return this.block(chatId, a.block)
+    if ('pin' in a && a.folder != null) return this.pinInFolder(chatId, a.folder, a.pin)
     const c = this.chat(chatId)
     const online = this.conn === 'open'
     const peer = online ? await this.peer(chatId).catch(() => undefined) : undefined
@@ -1359,6 +1403,48 @@ export class TgService implements ChatService {
       c.alias = a.alias?.trim().slice(0, 60) || undefined
     }
     this.queueChat(chatId)
+  }
+
+  /** pin / unpin inside a folder tab: Telegram keeps a separate pinned list in each folder (pinnedPeers) */
+  private async pinInFolder(chatId: string, folderId: number, pin: boolean) {
+    const client = this.requireOpen()
+    if (!this.rawFilters.has(folderId)) await this.loadFolders()
+    const f = this.rawFilters.get(folderId)
+    const rec = this.folderRecs.find((x) => x.id === folderId)
+    if (!f || !rec) throw new Error('Não achei essa pasta no Telegram')
+    const peer = await this.peer(chatId)
+    const other = (p: any) => this.inputPeerId(p) !== chatId
+    const pinnedPeers = (f.pinnedPeers ?? []).filter(other)
+    const includePeers = (f.includePeers ?? []).filter(other)
+    const excludePeers = (f.excludePeers ?? []).filter(other)
+    const drop = (ids: string[]) => ids.filter((id) => id !== chatId)
+    // unpinned, it stays in the folder: by the folder's own rules (contacts, groups…) or, if not, as an included chat
+    const c = this.store.chats.get(chatId)
+    const byRules = !!c && this.inFolder({ ...rec, pinned: drop(rec.pinned), include: drop(rec.include), exclude: drop(rec.exclude) }, c)
+    const keep = !pin && !byRules
+    if (pin) pinnedPeers.unshift(peer)
+    else if (keep) includePeers.push(peer)
+    const fields: Record<string, unknown> = { pinnedPeers, includePeers }
+    if (f.excludePeers) fields.excludePeers = excludePeers
+    const next = Object.assign(Object.create(Object.getPrototypeOf(f)), f, fields)
+    // on screen right away; Telegram confirms (or we put back what it had)
+    const before = { pinned: rec.pinned, include: rec.include, exclude: rec.exclude }
+    rec.pinned = pin ? [chatId, ...drop(rec.pinned)] : drop(rec.pinned)
+    rec.include = keep ? [...drop(rec.include), chatId] : drop(rec.include)
+    rec.exclude = drop(rec.exclude)
+    this.store.markMeta()
+    this.queueChat(chatId)
+    try {
+      await client.invoke(new Api.messages.UpdateDialogFilter({ id: folderId, filter: next }))
+      this.rawFilters.set(folderId, next)
+    } catch (err: any) {
+      Object.assign(rec, before)
+      this.store.markMeta()
+      this.queueChat(chatId)
+      const code = String(err?.errorMessage ?? err)
+      if (/TOO_MUCH|LIMIT/i.test(code)) throw new Error('Essa pasta já está no limite de conversas do Telegram')
+      throw err
+    }
   }
 
   /** private chats: deleted for both sides; groups: history cleared for you; channels: you leave */

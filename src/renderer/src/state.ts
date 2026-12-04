@@ -61,6 +61,8 @@ export interface State {
   folders: Folder[]
   /** Telegram folder tab on screen (null = all chats) */
   folder: number | null
+  /** Telegram: the reactions each chat accepts (null = any emoji) */
+  reactionSets: Record<string, string[] | null>
   passwordHint?: string
   loginError?: string
 }
@@ -89,7 +91,8 @@ let state: State = {
   lowEnd: false,
   whisper: { ready: false, progress: null },
   folders: [],
-  folder: null
+  folder: null,
+  reactionSets: {}
 }
 
 const subs = new Set<() => void>()

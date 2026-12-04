@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
-import { toast, useStore, zap } from '../state'
+import { getState, setState, toast, useStore, zap } from '../state'
 import { showMenu } from './overlays'
 import { Plus, Refresh, StickerIcon, Star, X } from './icons'
 import { openStickerMaker } from './StickerMaker'
@@ -92,6 +92,41 @@ export function EmojiPopover({ onPick, onClose, style }: { onPick: (e: string) =
     return () => window.removeEventListener('keydown', k)
   }, [onClose])
   return <motion.div {...pop} className="popover emoji-pop" style={style} ref={host} onMouseDown={(e) => e.stopPropagation()} />
+}
+
+/** Telegram: fetches which reactions this chat accepts (main caches it for 10 minutes) */
+export function loadReactions(chatId: string) {
+  if ((getState().accounts.find((a) => a.active)?.kind ?? 'wa') !== 'tg') return
+  void zap
+    .reactionsFor(chatId)
+    .then((list) => setState((s) => ({ reactionSets: { ...s.reactionSets, [chatId]: list } })))
+    .catch(() => {})
+}
+
+/** Telegram's "+" on a message: only what this chat accepts (the full emoji picker offered ones Telegram refuses) */
+export function ReactionGrid({ chatId, onPick, onClose, style }: { chatId: string; onPick: (e: string) => void; onClose: () => void; style?: React.CSSProperties }) {
+  const list = useStore((s) => s.reactionSets[chatId])
+  useEffect(() => loadReactions(chatId), [chatId])
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [onClose])
+  return (
+    <motion.div {...pop} className="popover react-grid" style={style} onMouseDown={(e) => e.stopPropagation()}>
+      {list === undefined ? (
+        <div className="react-grid-note">Carregando reações…</div>
+      ) : list?.length === 0 ? (
+        <div className="react-grid-note">Essa conversa não aceita reações</div>
+      ) : (
+        (list ?? []).map((e) => (
+          <button key={e} onClick={() => onPick(e)}>
+            {e}
+          </button>
+        ))
+      )}
+    </motion.div>
+  )
 }
 
 export function StickerPopover({ chatId, onClose }: { chatId: string; onClose: () => void }) {

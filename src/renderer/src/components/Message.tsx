@@ -20,7 +20,14 @@ const cleanErr = (e: unknown) => cleanError(e) || 'Não deu certo'
 export const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 /** Telegram only accepts its own reaction set (no 😂/😮): closest equivalents */
 export const QUICK_TG = ['👍', '❤️', '🤣', '😱', '😢', '🙏']
-export const quickFor = () => ((getState().accounts.find((a) => a.active)?.kind ?? 'wa') === 'tg' ? QUICK_TG : QUICK)
+export function quickFor(allowed?: string[] | null) {
+  if ((getState().accounts.find((a) => a.active)?.kind ?? 'wa') !== 'tg') return QUICK
+  if (!allowed) return QUICK_TG
+  // a group or channel that narrowed its reactions: the usual ones it still takes, then its own
+  const pick = QUICK_TG.filter((e) => allowed.includes(e))
+  for (const e of allowed) if (pick.length < 6 && !pick.includes(e)) pick.push(e)
+  return pick
+}
 
 const mediaUrl = (m: UiMessage) => `zap://media/${encodeURIComponent(m.chatId)}/${encodeURIComponent(m.id)}`
 
@@ -421,6 +428,7 @@ export const Message = memo(function Message({ m, prev, isGroup, fresh, burst, b
   const chatName = useStore((s) => s.chats[m.chatId]?.name)
   const meId = useStore((s) => s.me?.id)
   const batchBusy = useStore((s) => (burstTail && s.batchSave?.chatId === m.chatId ? s.batchSave : undefined))
+  const allowed = useStore((s) => s.reactionSets[m.chatId])
   const showDay = !prev || !sameDay(prev.ts, m.ts)
   const grouped = !showDay && prev && prev.fromMe === m.fromMe && prev.sender === m.sender && prev.kind !== 'system' && m.ts - prev.ts < 5 * 60_000
 
@@ -636,7 +644,7 @@ export const Message = memo(function Message({ m, prev, isGroup, fresh, burst, b
                   </button>
                 )}
                 <i className="hb-sep" />
-                {quickFor().slice(0, 3).map((e) => (
+                {quickFor(allowed).slice(0, 3).map((e) => (
                   <button key={e} onClick={() => void react(e)}>
                     {e}
                   </button>

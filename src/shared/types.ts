@@ -343,7 +343,8 @@ export type MainEvent =
   | { type: 'batchSave'; chatId: string; done: number; total: number }
 
 export type ChatAction =
-  | { pin: boolean }
+  /** folder = a Telegram folder's own pins (Telegram keeps one pinned list per folder) */
+  | { pin: boolean; folder?: number }
   | { mute: boolean }
   | { archive: boolean }
   | { section: string | null }
@@ -398,6 +399,8 @@ export interface ZapApi {
   forward(chatId: string, msgId: string, targets: string[]): Promise<void>
   starMessage(chatId: string, msgId: string, star: boolean): Promise<void>
   starred(): Promise<UiMessage[]>
+  /** reactions this chat accepts (null = any emoji: WhatsApp) */
+  reactionsFor(chatId: string): Promise<string[] | null>
   /** options = indexes picked (empty = take your vote back) */
   votePoll(chatId: string, msgId: string, options: number[]): Promise<void>
   sendPoll(chatId: string, name: string, options: string[], multi: boolean): Promise<void>

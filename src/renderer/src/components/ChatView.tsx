@@ -5,9 +5,9 @@ import { getState, loadOlder, openChat, setState, toast, useStore, zap, type Thr
 import { Avatar } from './Avatar'
 import { Message } from './Message'
 import { Safe } from './Safe'
-import { EmojiPopover, StickerPopover } from './Pickers'
+import { EmojiPopover, ReactionGrid, StickerPopover, loadReactions } from './Pickers'
 import { showMenu } from './overlays'
-import { chatMenu, toggleBlock } from './Sidebar'
+import { chatMenu, pinOf, toggleBlock } from './Sidebar'
 import { Back, BlockIcon, Check, Clock, Doc, Down, More, Paperclip, Pencil, PhotoIcon, PinIcon, PollIcon, Send, Smile, StickerIcon, X } from './icons'
 import { PollDialog } from './Poll'
 import { personMenu } from './People'
@@ -685,6 +685,10 @@ export function ChatView({ chat, narrow }: { chat: UiChat; narrow: boolean }) {
   }, [chat.id])
 
   const onReactMore = useCallback((m: UiMessage, x: number, y: number) => setReactFor({ m, x, y }), [])
+  useStore((s) => s.folder) // the pin button follows the folder tab you're on
+  const isTg = useStore((s) => (s.accounts.find((a) => a.active)?.kind ?? 'wa') === 'tg')
+  useEffect(() => loadReactions(chat.id), [chat.id, isTg])
+  const pin = pinOf(chat)
   const onOpenImage = useCallback((m: UiMessage) => setViewerMsgId(m.id), [])
   // profile photos from @mention cards
   useEffect(() => {
@@ -755,7 +759,7 @@ export function ChatView({ chat, narrow }: { chat: UiChat; narrow: boolean }) {
                 </motion.span>
               ) : chat.isGroup || chat.archived ? (
                 <motion.span key="g" className="chat-sub" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                  {chat.isGroup && chat.archived ? 'grupo · arquivada' : chat.archived ? 'arquivada' : 'grupo'}
+                  {[chat.channel ? 'canal' : chat.isGroup ? 'grupo' : '', chat.archived ? 'arquivada' : ''].filter(Boolean).join(' · ')}
                 </motion.span>
               ) : null}
             </AnimatePresence>
@@ -769,7 +773,11 @@ export function ChatView({ chat, narrow }: { chat: UiChat; narrow: boolean }) {
           >
             <PhotoIcon size={17} />
           </button>
-          <button className={'icon-btn' + (chat.pinned ? ' on' : '')} title={chat.pinned ? 'Desafixar' : 'Fixar'} onClick={() => void zap.chatAction(chat.id, { pin: !chat.pinned })}>
+          <button
+            className={'icon-btn' + (pin.pinned ? ' on' : '')}
+            title={pin.pinned ? 'Desafixar' : pin.folder != null ? 'Fixar nesta pasta' : 'Fixar'}
+            onClick={() => void zap.chatAction(chat.id, { pin: !pin.pinned, folder: pin.folder }).catch((e) => toast(cleanError(e) || 'Não fixou'))}
+          >
             <PinIcon size={17} />
           </button>
           <button className="icon-btn" title="Mais" onClick={(e) => showMenu(e, chatMenu(chat))}>
@@ -835,12 +843,22 @@ export function ChatView({ chat, narrow }: { chat: UiChat; narrow: boolean }) {
         {reactFor && (
           <>
             <div className="click-catcher" onMouseDown={() => setReactFor(null)} />
-            <EmojiPopover
-              key="react"
-              onPick={pickReaction}
-              onClose={() => setReactFor(null)}
-              style={{ position: 'fixed', left: Math.min(reactFor.x, window.innerWidth - 360), top: Math.max(8, Math.min(reactFor.y - 200, window.innerHeight - 440)), bottom: 'auto', right: 'auto' }}
-            />
+            {isTg ? (
+              <ReactionGrid
+                key="react-tg"
+                chatId={chat.id}
+                onPick={pickReaction}
+                onClose={() => setReactFor(null)}
+                style={{ position: 'fixed', left: Math.min(reactFor.x, window.innerWidth - 300), top: Math.max(8, Math.min(reactFor.y - 120, window.innerHeight - 300)), bottom: 'auto', right: 'auto' }}
+              />
+            ) : (
+              <EmojiPopover
+                key="react"
+                onPick={pickReaction}
+                onClose={() => setReactFor(null)}
+                style={{ position: 'fixed', left: Math.min(reactFor.x, window.innerWidth - 360), top: Math.max(8, Math.min(reactFor.y - 200, window.innerHeight - 440)), bottom: 'auto', right: 'auto' }}
+              />
+            )}
           </>
         )}
       </AnimatePresence>

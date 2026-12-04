@@ -3,17 +3,23 @@
 // on first launch: Windows' own Segoe UI Variable, Inter (free, bundled), SF Pro if installed, or any font file.
 import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url'
 import interLatinExt from '@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2?url'
+import flagsFont from './assets/fonts/twemoji-country-flags.woff2?url'
 import type { Appearance, FontId } from '@shared/types'
 
 const sfFiles = import.meta.glob('./assets/fonts/sf-pro-display-*.otf', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
 export const sfBundled = Object.keys(sfFiles).length > 0
 
-const FALLBACK = "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif"
+// Windows' emoji font has no flags (🇧🇷 shows up as the letters "BR"): a flags-only font (Twemoji art, CC-BY 4.0)
+// goes first in every stack — its unicode-range covers just the flag code points, so nothing else changes
+export const FLAGS = 'Twemoji Country Flags'
+const FLAG_RANGE = 'U+1F1E6-1F1FF, U+1F3F4, U+E0062-E0063, U+E0065, U+E0067, U+E006C, U+E006E, U+E0073-E0074, U+E0077, U+E007F'
+const BASE = "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif"
+const FALLBACK = `'${FLAGS}', ${BASE}`
 const STACK: Record<FontId, string> = {
-  sf: `'SF Pro Display', 'SF Pro Text', 'SF Pro', ${FALLBACK}`,
+  sf: `'${FLAGS}', 'SF Pro Display', 'SF Pro Text', 'SF Pro', ${BASE}`,
   segoe: FALLBACK,
-  inter: `'Inter Variable', ${FALLBACK}`,
-  custom: `'Zapdesk Custom', ${FALLBACK}`
+  inter: `'${FLAGS}', 'Inter Variable', ${BASE}`,
+  custom: `'${FLAGS}', 'Zapdesk Custom', ${BASE}`
 }
 
 let loaded = false
@@ -26,6 +32,9 @@ export function loadFonts() {
       document.fonts.add(f)
     } catch {}
   }
+  add(new FontFace(FLAGS, `url("${flagsFont}") format("woff2")`, { display: 'swap', unicodeRange: FLAG_RANGE }))
+  // emoji-mart's picker puts "EmojiMart" first in its font list: same flags there
+  add(new FontFace('EmojiMart', `url("${flagsFont}") format("woff2")`, { display: 'swap', unicodeRange: FLAG_RANGE }))
   for (const [file, url] of Object.entries(sfFiles)) {
     const m = /sf-pro-display-(\d+)(-italic)?\.otf$/.exec(file)
     if (!m) continue

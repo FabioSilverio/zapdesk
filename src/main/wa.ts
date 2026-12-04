@@ -2446,6 +2446,11 @@ export class WaService implements ChatService {
   }
 
   /** every starred message, newest first (the "Favoritas" panel) */
+  /** WhatsApp takes any emoji as a reaction */
+  async reactionsFor(): Promise<string[] | null> {
+    return null
+  }
+
   starredMessages(): UiMessage[] {
     const idx = this.store.meta.starred ?? {}
     const out: UiMessage[] = []

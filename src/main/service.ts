@@ -54,6 +54,8 @@ export interface ChatService {
   forward(chatId: string, msgId: string, targets: string[]): Promise<void>
   starMessage(chatId: string, msgId: string, star: boolean): Promise<void>
   starredMessages(): UiMessage[]
+  /** null = any emoji */
+  reactionsFor(chatId: string): Promise<string[] | null>
   person(id: string, pushName?: string): Promise<PersonInfo>
   votePoll(chatId: string, msgId: string, options: number[]): Promise<void>
   sendPoll(chatId: string, name: string, options: string[], multi: boolean): Promise<void>

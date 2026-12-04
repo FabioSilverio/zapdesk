@@ -14,12 +14,21 @@ import { DownloadIcon, PlaneIcon, Archive, Bell, BellOff, BlockIcon, Check, Chev
 
 type Row = { kind: 'pinned'; chats: UiChat[] } | { kind: 'head'; label: string } | { kind: 'chat'; chat: UiChat; n?: number } | { kind: 'arch'; chats: UiChat[]; open: boolean } | { kind: 'archEnd' }
 
+/** inside a Telegram folder tab, "Fixar" is about that folder's own pins (what its "fixadas" shows) */
+export function pinOf(chat: UiChat): { pinned: boolean; folder?: number } {
+  const s = getState()
+  const f = s.folder
+  if (f != null && s.folders.some((x) => x.id === f) && chat.folders?.includes(f)) return { pinned: !!chat.folderPins?.includes(f), folder: f }
+  return { pinned: !!chat.pinned }
+}
+
 export function chatMenu(chat: UiChat): MenuItem[] {
   const sections = getState().settings?.sections ?? []
+  const pin = pinOf(chat)
   const act = (a: Parameters<typeof zap.chatAction>[1]) => void zap.chatAction(chat.id, a).catch((e) => toast(String(e.message ?? e)))
   return [
     { label: 'Mídias, links e docs', icon: <PhotoIcon size={15} />, onClick: () => openChatMedia(chat.id) },
-    { label: chat.pinned ? 'Desafixar' : 'Fixar no topo', icon: <PinIcon size={15} />, onClick: () => act({ pin: !chat.pinned }) },
+    { label: pin.pinned ? 'Desafixar' : pin.folder != null ? 'Fixar nesta pasta' : 'Fixar no topo', icon: <PinIcon size={15} />, onClick: () => act({ pin: !pin.pinned, folder: pin.folder }) },
     {
       label: 'Renomear…',
       icon: <span style={{ fontSize: 13 }}>✎</span>,

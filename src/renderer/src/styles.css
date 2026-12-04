@@ -34,7 +34,7 @@
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.38), 0 2px 8px rgba(0, 0, 0, 0.25);
   --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
-  --emoji: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji';
+  --emoji: 'Twemoji Country Flags', 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji';
   color-scheme: dark;
 }
 :root[data-scheme='light'] {
@@ -1555,6 +1555,40 @@ video.media {
   height: 400px;
   width: 352px;
   --font-family: var(--font);
+}
+/* Telegram's "+" reactions: only the ones the chat accepts */
+.react-grid {
+  width: 288px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 8px;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  z-index: 30;
+}
+.react-grid button {
+  font-family: var(--emoji);
+  font-size: 22px;
+  line-height: 1;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  transition: background-color 0.12s, transform 0.12s var(--ease);
+}
+.react-grid button:hover {
+  background: var(--bg-hover);
+}
+.react-grid button:active {
+  transform: scale(0.9);
+}
+.react-grid-note {
+  grid-column: 1 / -1;
+  padding: 18px 8px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 13px;
 }
 .click-catcher {
   position: fixed;

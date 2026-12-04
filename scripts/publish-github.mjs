@@ -1,6 +1,6 @@
 // Publishes the current version as a public GitHub release, the one every installed Zapdesk checks for updates.
-// Builds WITHOUT Apple's SF Pro (it can't be redistributed): the fonts folder is moved aside during the build
-// and always put back. usage: node scripts/publish-github.mjs "novidade 1|novidade 2"
+// Builds WITHOUT Apple's SF Pro (it can't be redistributed): its files are moved aside during the build
+// and always put back (the other fonts, like the flags one, stay). usage: node scripts/publish-github.mjs "novidade 1|novidade 2"
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -23,8 +23,9 @@ const body = [
   ...(notes.length ? ['### Novidades', ...notes.map((n) => '- ' + n)] : [])
 ].join('\n')
 
-const moved = fs.existsSync(fonts)
-if (moved) fs.renameSync(fonts, aside)
+const sf = fs.existsSync(fonts) ? fs.readdirSync(fonts).filter((f) => f.startsWith('sf-pro-')) : []
+if (sf.length) fs.mkdirSync(aside, { recursive: true })
+for (const f of sf) fs.renameSync(path.join(fonts, f), path.join(aside, f))
 let setup, portable
 try {
   run('npm', ['run', 'dist'], process.platform === 'win32')
@@ -36,10 +37,8 @@ try {
   fs.copyFileSync(path.join(root, 'release', `Zapdesk Setup ${v}.exe`), setup)
   fs.copyFileSync(path.join(root, 'release', 'Zapdesk-portable.exe'), portable)
 } finally {
-  if (moved) {
-    fs.mkdirSync(path.dirname(fonts), { recursive: true })
-    fs.renameSync(aside, fonts)
-  }
+  for (const f of sf) fs.renameSync(path.join(aside, f), path.join(fonts, f))
+  if (sf.length) fs.rmSync(aside, { recursive: true, force: true })
 }
 // the public build must never carry Apple's fonts
 const asar = path.join(root, 'release', 'win-unpacked', 'resources', 'app.asar')

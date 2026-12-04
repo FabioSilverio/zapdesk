@@ -9,6 +9,7 @@ import { Login } from './components/Login'
 import { SettingsModal, updateSettings } from './components/Settings'
 import { OverlayHost } from './components/overlays'
 import { PersonCardHost } from './components/People'
+import { ForwardHost } from './components/Forward'
 import { preloadEmoji } from './components/Pickers'
 import { Safe } from './components/Safe'
 import { onWhisperFailed, onWhisperReady, watchTranscripts } from './transcribe'
@@ -276,6 +277,7 @@ export function App() {
       <AnimatePresence>{fontAsk && appearance && !locked && <FontPicker key="font" a={appearance} onDone={() => setFontAsk(false)} />}</AnimatePresence>
       <OverlayHost />
       <PersonCardHost />
+      <ForwardHost />
       <Toast />
     </MotionConfig>
   )

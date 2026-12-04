@@ -47,6 +47,10 @@ export interface UiMessage {
   stickerFav?: boolean
   /** deleted for everyone, but we kept what it said (anti-apagar) */
   revoked?: boolean
+  /** ⭐ favorited (synced with the phone's "Mensagens favoritas") */
+  starred?: boolean
+  /** yours and still inside WhatsApp's "apagar para todos" window */
+  revocable?: boolean
   /** text before it was edited */
   originalText?: string
   /** media size in bytes (decides what gets downloaded ahead of time) */
@@ -387,6 +391,10 @@ export interface ZapApi {
   person(id: string, pushName?: string): Promise<PersonInfo>
   /** your own text message, new text */
   editMessage(chatId: string, msgId: string, text: string): Promise<void>
+  deleteMessage(chatId: string, msgId: string, forEveryone: boolean): Promise<void>
+  forward(chatId: string, msgId: string, targets: string[]): Promise<void>
+  starMessage(chatId: string, msgId: string, star: boolean): Promise<void>
+  starred(): Promise<UiMessage[]>
   /** options = indexes picked (empty = take your vote back) */
   votePoll(chatId: string, msgId: string, options: number[]): Promise<void>
   sendPoll(chatId: string, name: string, options: string[], multi: boolean): Promise<void>

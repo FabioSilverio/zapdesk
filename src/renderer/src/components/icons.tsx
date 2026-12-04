@@ -75,6 +75,12 @@ export const Reply = (p: P) => (
     <path d="M4 9h10a6 6 0 0 1 6 6v4" />
   </svg>
 )
+export const ForwardIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m15 14 5-5-5-5" />
+    <path d="M20 9H10a6 6 0 0 0-6 6v4" />
+  </svg>
+)
 export const PinIcon = (p: P) => (
   <svg {...base(p)}>
     <path d="M15 4.5 19.5 9l-3 1.5-3.5 3.5.5 4-1.5 1.5L4.5 12 6 10.5l4 .5 3.5-3.5Z" />

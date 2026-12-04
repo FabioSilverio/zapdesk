@@ -6,12 +6,16 @@ import { LinkCard } from './Links'
 import { getState, openChat, setState, toast, useStore, zap, isLite } from '../state'
 import { fmtWhen, pickCustomTime, saveMediaMany, saveMediaOne, timeChoices } from '../tools'
 import { Avatar } from './Avatar'
-import { askText, showMenu, type MenuItem } from './overlays'
-import { Check, Checks, Clock, Copy, Doc, DownloadIcon, Eye, FolderIcon, More, Pause, Pencil, Play, Plus, Reply, Smile, Star, TextLines } from './icons'
+import { askConfirm, askText, showMenu, type MenuItem } from './overlays'
+import { forwardMessage } from './Forward'
+import { cleanError } from './SendPreview'
+import { Check, Checks, Clock, Copy, Doc, DownloadIcon, Eye, FolderIcon, ForwardIcon, More, Pause, Pencil, Play, Plus, Reply, Smile, Star, TextLines, Trash } from './icons'
 import { PollBody } from './Poll'
 import { isVoice, transcribeMsg, useTranscript } from '../transcribe'
 import { grabPoster, grabbedPoster, posterUrl } from '../posters'
 import { MentionCtx, openPerson, personMenu } from './People'
+
+const cleanErr = (e: unknown) => cleanError(e) || 'Não deu certo'
 
 export const QUICK = ['👍', '❤️', '😂', '😮', '😢', '🙏']
 /** Telegram only accepts its own reaction set (no 😂/😮): closest equivalents */
@@ -499,6 +503,43 @@ export const Message = memo(function Message({ m, prev, isGroup, fresh, burst, b
       )
     }
     if (isGroup && !m.fromMe && m.sender) items.push({ label: `Conversar com ${m.senderName?.split(' ')[0] ?? 'contato'}`, onClick: () => openPerson(m.sender!, m.senderName) })
+    const real = m.kind !== 'deleted' && m.kind !== 'system' && m.kind !== 'unknown'
+    if (real) {
+      // right under Responder/Reagir: the two things people do most after replying
+      items.splice(2, 0, { label: 'Encaminhar…', icon: <ForwardIcon size={15} />, onClick: () => forwardMessage(m) })
+      if (!m.chatId.startsWith('tg:'))
+        items.splice(3, 0, {
+          label: m.starred ? 'Tirar dos favoritos' : 'Favoritar',
+          icon: <Star size={15} />,
+          onClick: () => zap.starMessage(m.chatId, m.id, !m.starred).catch((err) => toast(cleanErr(err)))
+        })
+    }
+    if (m.kind !== 'system') {
+      items.push({ divider: true, label: '' })
+      if (m.revocable)
+        items.push({
+          label: 'Apagar para todos',
+          icon: <Trash size={15} />,
+          danger: true,
+          onClick: () =>
+            void askConfirm('Apagar para todos?', 'Some da conversa de todo mundo. Quem estiver com o WhatsApp antigo pode ainda ver.', 'Apagar', true).then(
+              (ok) => {
+                if (ok) zap.deleteMessage(m.chatId, m.id, true).catch((err) => toast(cleanErr(err)))
+              }
+            )
+        })
+      items.push({
+        label: 'Apagar para mim',
+        icon: <Trash size={15} />,
+        danger: true,
+        onClick: () =>
+          void askConfirm('Apagar para você?', 'Some daqui e do seu celular. Os outros continuam vendo.', 'Apagar', true).then(
+            (ok) => {
+              if (ok) zap.deleteMessage(m.chatId, m.id, false).catch((err) => toast(cleanErr(err)))
+            }
+          )
+      })
+    }
     showMenu(e, items)
   }
 
@@ -565,6 +606,7 @@ export const Message = memo(function Message({ m, prev, isGroup, fresh, burst, b
                     editada
                   </button>
                 )}
+                {m.starred && <Star size={10} className="meta-star" aria-label="Favoritada" />}
                 {timeOf(m.ts)}
                 {m.fromMe && <Ticks status={m.status} />}
               </span>

@@ -38,6 +38,10 @@ export interface State {
   replyTo?: UiMessage
   /** your message being edited in the composer */
   editing?: UiMessage
+  /** message being forwarded (the "Encaminhar" picker is open) */
+  forwarding?: UiMessage
+  /** ⭐ "Mensagens favoritas" panel */
+  starredOpen?: boolean
   settingsOpen: boolean
   settingsTab?: string
   /** shared media/links/docs drawer open for the active chat */

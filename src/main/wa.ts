@@ -468,6 +468,8 @@ export class WaService implements ChatService {
     const tr = this.store.meta.transcripts?.[ui.id]
     if (tr !== undefined) ui.transcript = tr
     if (ui.kind === 'video' && this.store.hasPoster(chatId, ui.id)) ui.poster = true
+    if (m.starred) ui.starred = true
+    if (ui.fromMe && ui.kind !== 'deleted' && !ui.revoked && Date.now() - ui.ts < WaService.REVOKE_WINDOW) ui.revocable = true
     if (ui.fromMe && ui.kind === 'text' && !ui.revoked && Date.now() - ui.ts < EDIT_WINDOW) ui.editable = true
     // sent ones still on "pending" after a while (sent before this fix, or history without a status) did go out:
     // a failed send never gets stored, so show ✓ instead of a clock forever
@@ -624,6 +626,7 @@ export class WaService implements ChatService {
     const isCipher = isCiphertext(m)
     const isNew = this.store.putMessage(chatId, m)
     const stored = this.store.getMessage(chatId, msgId) ?? m
+    if (stored.starred) this.indexStar(chatId, stored)
     const chat = this.chat(chatId)
     const ts = tsOf(stored)
     if (isCipher) {
@@ -1444,6 +1447,12 @@ export class WaService implements ChatService {
           const target = this.store.getMessage(chatId, key.id)
           if (target && update.pollUpdates?.length) {
             for (const u of update.pollUpdates) putPollVote(target, u, (j) => this.canon(j))
+            this.store.markChat(chatId)
+            this.queueMsg(chatId, target)
+          }
+          if (target && typeof update.starred === 'boolean' && !!target.starred !== update.starred) {
+            target.starred = update.starred
+            this.indexStar(chatId, target)
             this.store.markChat(chatId)
             this.queueMsg(chatId, target)
           }
@@ -2354,6 +2363,92 @@ export class WaService implements ChatService {
     const text = mine === emoji ? '' : emoji
     this.applyReaction(chatId, msgId, 'me', text)
     await sock.sendMessage(chatId, { react: { text, key: target.key } })
+  }
+
+  /** WhatsApp lets you delete for everyone for about 2½ days */
+  static readonly REVOKE_WINDOW = 60 * 3600_000
+
+  /** "Apagar para todos" (your messages, within the window) or "Apagar para mim" (synced to your phone) */
+  async deleteMessage(chatId: string, msgId: string, forEveryone: boolean) {
+    const sock = this.requireOpen()
+    const m = this.store.getMessage(chatId, msgId)
+    if (!m) return
+    if (forEveryone) {
+      if (!m.key.fromMe) throw new Error('Só dá pra apagar pra todos as mensagens que você mandou')
+      if (Date.now() - tsOf(m) > WaService.REVOKE_WINDOW) throw new Error('Passou do prazo do WhatsApp pra apagar pra todos (cerca de 2 dias e meio)')
+      await sock.sendMessage(m.key.remoteJid!, { delete: m.key })
+      this.markDeleted(chatId, msgId)
+      return
+    }
+    await sock.chatModify(
+      { deleteForMe: { deleteMedia: true, key: m.key, timestamp: Math.floor(tsOf(m) / 1000) } } as any,
+      m.key.remoteJid!
+    )
+    const b = this.store.bucket(chatId)
+    b.msgs.delete(msgId)
+    b.sorted = undefined
+    this.store.markChat(chatId)
+    this.syncPreview(chatId)
+    this.emit({ type: 'msgsRemoved', chatId, ids: [msgId] })
+  }
+
+  /** forwards a message (text, photo, video, document, sticker…) to other chats — media goes without re-uploading */
+  async forward(chatId: string, msgId: string, targets: string[]) {
+    const m = this.store.getMessage(chatId, msgId)
+    if (!m?.message) throw new Error('Essa mensagem não está mais aqui pra encaminhar')
+    const msg = { ...m, message: (m as any)._edit ?? m.message } as WAMessage
+    for (const to of [...new Set(targets)].slice(0, 10)) {
+      await this.inOrder(to, async () => {
+        const sock = this.requireOpen()
+        const target = await this.resolveTarget(to)
+        const sent = await sock.sendMessage(target, { forward: msg } as AnyMessageContent, { timestamp: this.sendStamp(to) } as any)
+        if (sent) this.ingest(markSent(sent), true)
+      })
+    }
+  }
+
+  /** ⭐ favorite message — same list as the phone's "Mensagens favoritas" (synced both ways) */
+  async starMessage(chatId: string, msgId: string, star: boolean) {
+    const sock = this.requireOpen()
+    const m = this.store.getMessage(chatId, msgId)
+    if (!m) return
+    const set = (v: boolean) => {
+      m.starred = v
+      this.indexStar(chatId, m)
+      this.store.markChat(chatId)
+      this.queueMsg(chatId, m)
+    }
+    set(star)
+    try {
+      await sock.chatModify({ star: { messages: [{ id: msgId, fromMe: !!m.key.fromMe }], star } }, m.key.remoteJid!)
+    } catch (err) {
+      set(!star) // the phone didn't get it: don't show a star that isn't there
+      throw err
+    }
+  }
+
+  private indexStar(chatId: string, m: WAMessage) {
+    const idx = (this.store.meta.starred ??= {})
+    const k = chatId + '|' + m.key.id
+    if (m.starred) {
+      if (idx[k]) return
+      idx[k] = tsOf(m)
+    } else if (k in idx) delete idx[k]
+    else return
+    this.store.markMeta()
+  }
+
+  /** every starred message, newest first (the "Favoritas" panel) */
+  starredMessages(): UiMessage[] {
+    const idx = this.store.meta.starred ?? {}
+    const out: UiMessage[] = []
+    for (const k of Object.keys(idx).sort((a, b) => idx[b] - idx[a]).slice(0, 300)) {
+      const [chatId, id] = k.split('|')
+      const m = this.store.getMessage(chatId, id)
+      if (m?.starred) out.push(this.uiMsg(chatId, m))
+      else delete idx[k]
+    }
+    return out
   }
 
   /** pending read receipts held back by modo fantasma, sent on "Enviar visto agora" */

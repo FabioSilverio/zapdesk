@@ -278,7 +278,8 @@ export function toUi(chatId: string, m: WAMessage, { name, canon, reactions, fav
   if ((m as any)._deleted || isRevokeStub(m)) {
     // anti-apagar: we already received the content before the revoke arrived
     const hasContent = !!m.message && !!previewOf(m.message)
-    if (!keepDeleted || !hasContent) {
+    // what YOU deleted stays deleted (anti-apagar is for other people's messages)
+    if (!keepDeleted || !hasContent || fromMe) {
       ui.kind = 'deleted'
       ui.text = fromMe ? 'Você apagou esta mensagem' : stubTypeOf(m) === STUB.ADMIN_REVOKE ? 'Mensagem apagada por um admin' : 'Mensagem apagada'
       return ui

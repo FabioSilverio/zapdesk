@@ -3,12 +3,14 @@ import { AnimatePresence, motion, useAnimationControls } from 'motion/react'
 import { Virtuoso } from 'react-virtuoso'
 import type { UiChat } from '@shared/types'
 import { formatPhoneDigits } from '@shared/phone'
+import { openStarred } from './Forward'
+import { updateSettings } from './Settings'
 import { getState, openChat, openChatMedia, orderedChats, setState, toast, useStore, zap } from '../state'
 import { colorOf, initials, listTime } from '../format'
 import { Avatar } from './Avatar'
 import { HoverPeek, peekEnter, peekLeave } from './HoverPeek'
 import { askConfirm, askText, showMenu, type MenuItem } from './overlays'
-import { DownloadIcon, PlaneIcon, Archive, Bell, BellOff, BlockIcon, Check, Chevron, ExportIcon, Gear, Ghost, LockIcon, PhotoIcon, PinIcon, Plus, Search, Trash, X } from './icons'
+import { DownloadIcon, PlaneIcon, Archive, Bell, BellOff, BlockIcon, Check, Chevron, ExportIcon, Gear, Ghost, LockIcon, PhotoIcon, PinIcon, Plus, Search, Star, Trash, X } from './icons'
 
 type Row = { kind: 'pinned'; chats: UiChat[] } | { kind: 'head'; label: string } | { kind: 'chat'; chat: UiChat; n?: number } | { kind: 'arch'; chats: UiChat[]; open: boolean } | { kind: 'archEnd' }
 
@@ -613,6 +615,9 @@ export function Sidebar() {
               <button className="icon-btn" title="Buscar (Ctrl+K)" id="open-search" onClick={() => setSearching(true)}>
                 <Search />
               </button>
+              <button className="icon-btn" title="Mensagens favoritas" onClick={openStarred}>
+                <Star size={17} />
+              </button>
               <button className="icon-btn" title="Nova conversa" onClick={() => void newChat()}>
                 <Plus />
               </button>
@@ -685,6 +690,64 @@ export function Sidebar() {
           <Gear size={17} />
         </button>
       </div>
+      <SideResize />
     </aside>
+  )
+}
+
+const SIDE_MIN = 220
+const SIDE_MAX = 560
+/**
+ * Drag the sidebar's right edge to resize it (double-click: back to the default). Follows the pointer 1:1
+ * from where it was grabbed; saved when you let go.
+ */
+function SideResize() {
+  const [drag, setDrag] = useState(false)
+  const start = useRef({ x: 0, w: 0, scale: 1 })
+  const root = document.documentElement
+  const widthNow = () => getState().settings?.appearance.sidebarWidth ?? 300
+  const set = (w: number) => root.style.setProperty('--sidebar-w', Math.round(w) + 'px')
+  const save = (w: number) => {
+    const a = getState().settings?.appearance
+    if (a) void updateSettings({ appearance: { ...a, sidebarWidth: Math.round(w) } })
+  }
+  return (
+    <div
+      className={'side-resize no-drag' + (drag ? ' on' : '')}
+      title="Arraste pra ajustar a largura · clique duplo volta ao padrão"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId)
+        } catch {}
+        // the sidebar is drawn at width × --chrome (zoom): convert pointer pixels back to setting pixels
+        const scale = parseFloat(getComputedStyle(root).getPropertyValue('--chrome')) || 1
+        start.current = { x: e.clientX, w: widthNow(), scale }
+        setDrag(true)
+        document.body.classList.add('resizing')
+      }}
+      onPointerMove={(e) => {
+        if (!drag) return
+        const { x, w, scale } = start.current
+        set(Math.min(SIDE_MAX, Math.max(SIDE_MIN, w + (e.clientX - x) / scale)))
+      }}
+      onPointerUp={(e) => {
+        if (!drag) return
+        setDrag(false)
+        document.body.classList.remove('resizing')
+        const { x, w, scale } = start.current
+        save(Math.min(SIDE_MAX, Math.max(SIDE_MIN, w + (e.clientX - x) / scale)))
+      }}
+      onPointerCancel={() => {
+        setDrag(false)
+        document.body.classList.remove('resizing')
+        set(widthNow())
+      }}
+      onDoubleClick={() => {
+        set(300)
+        save(300)
+      }}
+    />
   )
 }

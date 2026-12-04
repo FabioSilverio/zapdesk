@@ -46,6 +46,20 @@ function MessageList({
   const messages = thread.list
   const last = useRef<{ id?: string; height: number; bottom: boolean }>({ height: 0, bottom: true })
 
+  // "N mensagens não lidas": where you left off, marked once when the chat opens (stays until you leave it)
+  const unread = useRef<{ chatId: string; count: number; id?: string; scrolled?: boolean }>({ chatId: '', count: 0 })
+  if (unread.current.chatId !== chatId) unread.current = { chatId, count: getState().chats[chatId]?.unread ?? 0 }
+  if (unread.current.count > 0 && !unread.current.id && messages.length) {
+    let left = unread.current.count
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]
+      if (m.fromMe || m.kind === 'system') continue
+      unread.current.id = m.id
+      if (--left <= 0) break
+    }
+  }
+  const unreadId = unread.current.id
+
   // Consecutive runs of 2+ photos from the same sender (<5 min apart) get a 1-click "Baixar X fotos" pill on the last photo
   const bursts = useMemo(() => {
     const map = new Map<string, { list: UiMessage[]; tail: boolean }>()
@@ -87,6 +101,14 @@ function MessageList({
     if (el.scrollHeight - el.clientHeight + el.scrollTop < 900) void loadOlder(chatId)
   }, [chatId, onAtBottom, scrollerRef])
 
+  // a long backlog: start at the divider instead of the bottom
+  useLayoutEffect(() => {
+    const u = unread.current
+    if (!u.id || u.scrolled || u.count < 6) return
+    u.scrolled = true
+    scrollerRef.current?.querySelector('.unread-sep')?.scrollIntoView({ block: 'center' })
+  }, [unreadId, scrollerRef])
+
   useLayoutEffect(() => {
     const el = scrollerRef.current
     if (!el) return
@@ -107,6 +129,11 @@ function MessageList({
           const b = bursts.get(m.id)
           return (
             <Safe key={m.id} name="message" resetKey={m} fallback={<div className="msg-wrap"><div className="sys-msg">⚠️ mensagem que não deu pra mostrar</div></div>}>
+              {m.id === unreadId && (
+                <div className="unread-sep">
+                  <span>{unread.current.count === 1 ? '1 mensagem não lida' : `${unread.current.count} mensagens não lidas`}</span>
+                </div>
+              )}
               <Message m={m} prev={messages[i - 1]} isGroup={isGroup} fresh={fresh.has(m.id)} burst={b?.list} burstTail={b?.tail} onOpenImage={onOpenImage} onReactMore={onReactMore} />
             </Safe>
           )

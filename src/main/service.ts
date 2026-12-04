@@ -50,6 +50,10 @@ export interface ChatService {
   resend(chatId: string, msgId: string): Promise<void>
   react(chatId: string, msgId: string, emoji: string): Promise<void>
   editMessage(chatId: string, msgId: string, text: string): Promise<void>
+  deleteMessage(chatId: string, msgId: string, forEveryone: boolean): Promise<void>
+  forward(chatId: string, msgId: string, targets: string[]): Promise<void>
+  starMessage(chatId: string, msgId: string, star: boolean): Promise<void>
+  starredMessages(): UiMessage[]
   person(id: string, pushName?: string): Promise<PersonInfo>
   votePoll(chatId: string, msgId: string, options: number[]): Promise<void>
   sendPoll(chatId: string, name: string, options: string[], multi: boolean): Promise<void>

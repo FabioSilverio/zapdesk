@@ -1210,6 +1210,33 @@ export class TgService implements ChatService {
     if (res) this.ingest(res, true, true)
   }
 
+  async deleteMessage(chatId: string, msgId: string, forEveryone: boolean) {
+    const client = this.requireOpen()
+    await client.deleteMessages(await this.peer(chatId), [Number(msgId)], { revoke: forEveryone })
+    const b = this.store.bucket(chatId)
+    b.msgs.delete(msgId)
+    b.sorted = undefined
+    this.store.markChat(chatId)
+    this.emit({ type: 'msgsRemoved', chatId, ids: [msgId] })
+  }
+
+  async forward(chatId: string, msgId: string, targets: string[]) {
+    const client = this.requireOpen()
+    const from = await this.peer(chatId)
+    for (const to of [...new Set(targets)].slice(0, 10)) {
+      const res: any = await client.forwardMessages(await this.peer(to), { messages: [Number(msgId)], fromPeer: from })
+      for (const m of Array.isArray(res) ? res : [res]) if (m) this.ingest(m, true)
+    }
+  }
+
+  async starMessage() {
+    throw new Error('O Telegram não tem mensagens favoritas — use "Mensagens salvas"')
+  }
+
+  starredMessages(): UiMessage[] {
+    return []
+  }
+
   async sendPoll(chatId: string, name: string, options: string[], multi: boolean) {
     const values = [...new Set(options.map((o) => o.trim()).filter(Boolean))].slice(0, 10)
     if (!name.trim() || values.length < 2) throw new Error('A enquete precisa de uma pergunta e 2 opções')

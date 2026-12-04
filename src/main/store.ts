@@ -68,6 +68,8 @@ export interface Meta {
   scheduled: ScheduledMsg[]
   reminders: Reminder[]
   migrations?: string[]
+  /** ⭐ starred messages: "chatId|msgId" → timestamp (lets the Favoritas panel open without reading every chat) */
+  starred?: Record<string, number>
   /** voice-note transcriptions by message id */
   transcripts?: Record<string, string>
 }

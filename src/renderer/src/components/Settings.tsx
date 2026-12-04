@@ -119,7 +119,7 @@ function AppearanceTab({ a }: { a: Appearance }) {
         <input type="range" min={12} max={18} step={1} value={a.fontSize} onChange={(e) => setLook({ fontSize: +e.target.value })} />
       </Row>
       <Row label="Largura da barra lateral" hint={a.sidebarWidth + 'px'}>
-        <input type="range" min={220} max={380} step={4} value={a.sidebarWidth} onChange={(e) => setLook({ sidebarWidth: +e.target.value })} />
+        <input type="range" min={220} max={560} step={4} value={a.sidebarWidth} onChange={(e) => setLook({ sidebarWidth: +e.target.value })} />
       </Row>
     </>
   )

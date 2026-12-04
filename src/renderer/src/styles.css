@@ -272,6 +272,7 @@ kbd {
 
 /* ---------- sidebar ---------- */
 .sidebar {
+  position: relative;
   width: calc(var(--sidebar-w) * var(--chrome));
   flex-shrink: 0;
   display: flex;
@@ -597,7 +598,11 @@ kbd {
   padding: var(--row-pad) 10px;
   border-radius: var(--r);
   text-align: left;
-  transition: background-color 0.1s;
+  transition: background-color 0.1s, transform 140ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+/* press feedback: the row acknowledges the click before the chat opens */
+.chat-row:active {
+  transform: scale(0.985);
 }
 .chat-row .avatar {
   width: var(--row-avatar) !important;
@@ -4696,4 +4701,273 @@ button.pc-row:hover .pc-copy,
 .composer > .icon-btn,
 .composer > .send-btn {
   zoom: var(--chrome);
+}
+
+/* ---------- sidebar: drag the right edge to resize ---------- */
+.side-resize {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  z-index: 5;
+  cursor: col-resize;
+}
+.side-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .side-resize:hover::after {
+    opacity: 0.45;
+    transition-delay: 120ms; /* passing over the edge on the way somewhere shouldn't flash it */
+  }
+}
+.side-resize.on::after {
+  opacity: 0.9;
+  transition-delay: 0ms;
+}
+.shell.narrow .side-resize {
+  display: none;
+}
+body.resizing,
+body.resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+/* ---------- ⭐ favorite mark on a bubble ---------- */
+.meta-star {
+  color: #f5b31b;
+  fill: #f5b31b;
+  stroke-width: 1.4;
+  margin-right: 1px;
+}
+
+/* ---------- Encaminhar / Mensagens favoritas ---------- */
+.pick-dialog,
+.starred-dialog {
+  width: min(420px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  max-height: min(620px, calc(100vh - 80px));
+  outline: 0;
+}
+.pick-preview {
+  padding: 9px 12px;
+  margin: -2px 0 10px;
+  border-radius: 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-hover);
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pick-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--text-3);
+}
+.pick-search:focus-within {
+  border-color: var(--accent);
+}
+.dialog .pick-search input {
+  border: 0;
+  background: none;
+  padding: 9px 0;
+}
+.pick-list {
+  margin-top: 8px;
+  overflow-y: auto;
+  min-height: 120px;
+  flex: 1;
+  margin-inline: -8px;
+  padding-inline: 4px;
+}
+.pick-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  text-align: left;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+.pick-row:hover {
+  background: var(--bg-hover);
+}
+.pick-row:active {
+  transform: scale(0.985);
+}
+.pick-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pick-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.6px solid var(--text-3);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.pick-row.on .pick-check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.pick-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.pick-count {
+  margin-right: auto;
+  align-self: center;
+  font-size: 12px;
+  color: var(--text-3);
+  max-width: 45%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.starred-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.starred-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.starred-head h3 svg {
+  color: #f5b31b;
+  fill: #f5b31b;
+}
+.starred-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.starred-row:hover {
+  background: var(--bg-hover);
+}
+.starred-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 11px;
+  padding: 8px;
+  text-align: left;
+}
+.starred-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.starred-meta {
+  display: flex;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.starred-meta b {
+  color: var(--text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.starred-meta time {
+  margin-left: auto;
+  padding-left: 8px;
+  flex-shrink: 0;
+}
+.starred-text {
+  font-size: 13.5px;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.starred-off {
+  margin-right: 6px;
+  color: #f5b31b;
+}
+.starred-off svg {
+  fill: #f5b31b;
+}
+.starred-off:hover svg {
+  fill: none;
+}
+
+/* ---------- "N mensagens não lidas": where you left off ---------- */
+.unread-sep {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 8px 10px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.unread-sep::before,
+.unread-sep::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: color-mix(in oklab, var(--accent) 35%, transparent);
+}
+.unread-sep span {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+}
+
+/* ---------- Windows "transparency effects" off: solid surfaces, no blur ---------- */
+@media (prefers-reduced-transparency: reduce) {
+  *,
+  *::before,
+  *::after {
+    backdrop-filter: none !important;
+  }
+  :root[data-glass='1'] .sidebar,
+  :root[data-glass='1'] .person-card,
+  :root[data-glass='1'] .dialog,
+  :root[data-glass='1'] .menu {
+    background: var(--bg-elev);
+  }
 }

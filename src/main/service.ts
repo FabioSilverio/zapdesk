@@ -79,6 +79,9 @@ export interface ChatService {
   stickers(): FavSticker[]
   stickerPath(id: string): string
   resyncStickers(): Promise<void>
+  addSticker(data: Uint8Array, animated: boolean): string
+  seenStickers(): { id: string; chatId: string; msgId: string; ts: number; mine?: boolean }[]
+  sendStickerFrom(chatId: string, fromChatId: string, msgId: string): Promise<void>
   favSticker(chatId: string, msgId: string, fav: boolean): Promise<void>
   removeSticker(id: string): void | Promise<void>
 }

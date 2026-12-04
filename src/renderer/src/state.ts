@@ -42,6 +42,8 @@ export interface State {
   forwarding?: UiMessage
   /** ⭐ "Mensagens favoritas" panel */
   starredOpen?: boolean
+  /** "Criar figurinha" open (chatId: where "Salvar e enviar" sends it) */
+  stickerMaker?: { chatId?: string }
   settingsOpen: boolean
   settingsTab?: string
   /** shared media/links/docs drawer open for the active chat */

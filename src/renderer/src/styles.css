@@ -4973,3 +4973,107 @@ body.resizing * {
     background: var(--bg-elev);
   }
 }
+
+/* ---------- sticker panel: sections, one scroll for all of them ---------- */
+.sticker-scroll {
+  max-height: 400px;
+  overflow-y: auto;
+}
+.sticker-scroll .sticker-grid {
+  max-height: none;
+  overflow: visible;
+}
+.sticker-sec {
+  padding: 8px 14px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+/* ---------- Criar figurinha ---------- */
+.maker-dialog {
+  width: min(400px, calc(100vw - 32px));
+  outline: 0;
+}
+.maker-stage {
+  position: relative;
+  aspect-ratio: 1;
+  width: 100%;
+  margin-top: 12px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  cursor: pointer;
+  border: 1.5px dashed color-mix(in oklab, var(--text-3) 60%, transparent);
+  transition: border-color 160ms ease, background-color 160ms ease;
+  /* checkerboard: shows what will be transparent */
+  background-color: var(--bg);
+  background-image: conic-gradient(var(--bg-hover) 25%, transparent 0 50%, var(--bg-hover) 0 75%, transparent 0);
+  background-size: 24px 24px;
+}
+.maker-stage.has {
+  cursor: default;
+  border-style: solid;
+  border-color: var(--line);
+}
+.maker-stage.drag {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+.maker-stage img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.maker-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+  padding: 24px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+.maker-empty b {
+  color: var(--text);
+  font-size: 14px;
+}
+.maker-busy {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: color-mix(in oklab, #000 62%, transparent);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.maker-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+.maker-opts .seg {
+  align-self: flex-start;
+}
+.maker-info {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.maker-info .link-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.maker-opts .seg button.on {
+  background: var(--bg-active);
+}

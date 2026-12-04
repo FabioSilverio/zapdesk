@@ -10,6 +10,7 @@ import { SettingsModal, updateSettings } from './components/Settings'
 import { OverlayHost } from './components/overlays'
 import { PersonCardHost } from './components/People'
 import { ForwardHost } from './components/Forward'
+import { StickerMakerHost } from './components/StickerMaker'
 import { preloadEmoji } from './components/Pickers'
 import { Safe } from './components/Safe'
 import { onWhisperFailed, onWhisperReady, watchTranscripts } from './transcribe'
@@ -278,6 +279,7 @@ export function App() {
       <OverlayHost />
       <PersonCardHost />
       <ForwardHost />
+      <StickerMakerHost />
       <Toast />
     </MotionConfig>
   )

@@ -1778,6 +1778,18 @@ export class TgService implements ChatService {
     }
   }
 
+  addSticker(): string {
+    throw new Error('Criar figurinhas é só no WhatsApp por enquanto')
+  }
+
+  seenStickers() {
+    return []
+  }
+
+  async sendStickerFrom() {
+    throw new Error('Só no WhatsApp por enquanto')
+  }
+
   async favSticker(chatId: string, msgId: string, fav: boolean) {
     const client = this.requireOpen()
     const msg = await this.rawMsg(chatId, msgId)

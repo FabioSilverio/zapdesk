@@ -308,6 +308,9 @@ function ToolsTab({ s }: { s: S }) {
       <Row label="Formatação" hint="Selecione o texto pra ver a barrinha · Ctrl+B negrito · Ctrl+I itálico · Ctrl+Shift+X tachado · Ctrl+E código · > citação · - lista">
         <span />
       </Row>
+      <Row label="Ferramentas de figurinhas" hint="Criar figurinhas de fotos, GIFs e vídeos, e a seção “Usadas nas conversas” no painel de figurinhas">
+        <Toggle on={s.stickerTools !== false} onChange={(stickerTools) => void updateSettings({ stickerTools })} />
+      </Row>
       <Row label="Modo privacidade" hint="Borra prévias e mensagens até passar o mouse · Ctrl+Shift+B">
         <Toggle on={s.privacyBlur} onChange={(privacyBlur) => void updateSettings({ privacyBlur })} />
       </Row>

@@ -7,6 +7,7 @@ import { nativeImage } from 'electron'
 import QRCode from 'qrcode'
 import makeWASocket, {
   ALL_WA_PATCH_NAMES,
+  BufferJSON,
   Browsers,
   DisconnectReason,
   decryptPollVote,
@@ -506,7 +507,7 @@ export class WaService implements ChatService {
     return this.store.meta.stickers
       .slice()
       .sort((a, b) => b.ts - a.ts)
-      .map((s) => ({ id: s.id, ready: fs.existsSync(this.stickerPath(s.id)), w: s.width, h: s.height, source: s.source }))
+      .map((s) => ({ id: s.id, ready: fs.existsSync(this.stickerPath(s.id)), w: s.width, h: s.height, source: s.source, animated: s.animated }))
   }
 
   stickerPath(id: string) {
@@ -627,6 +628,7 @@ export class WaService implements ChatService {
     const isNew = this.store.putMessage(chatId, m)
     const stored = this.store.getMessage(chatId, msgId) ?? m
     if (stored.starred) this.indexStar(chatId, stored)
+    if (type === 'stickerMessage') this.noteSticker(chatId, stored)
     const chat = this.chat(chatId)
     const ts = tsOf(stored)
     if (isCipher) {
@@ -1560,7 +1562,9 @@ export class WaService implements ChatService {
     history: 0,
     lastNotifyAt: 0,
     newestSeen: 0,
-    decryptFails: 0
+    decryptFails: 0,
+    /** favorite-sticker actions WhatsApp synced this run (0 = the account isn't sending them) */
+    stickerSync: 0
   }
   private heartbeat?: NodeJS.Timeout
 
@@ -1609,6 +1613,8 @@ export class WaService implements ChatService {
       newestMessageSeen: iso(d.newestSeen),
       newestChatInList: iso(newestChat),
       decryptFails: d.decryptFails,
+      favoriteStickersSynced: d.stickerSync,
+      stickers: this.store.meta.stickers.length,
       catchup: this.catchup ? { got: this.catchup.got, total: this.catchup.total } : null,
       chats: chats.length
     }
@@ -1795,6 +1801,7 @@ export class WaService implements ChatService {
         })
         .catch(() => {})
       void this.retryStickerDownloads()
+      void this.backfillSeenStickers()
       sock
         .fetchBlocklist()
         .then((list) => this.setBlocked(list.filter(Boolean) as string[], 'set'))
@@ -2276,7 +2283,7 @@ export class WaService implements ChatService {
       rec.ts = Date.now()
       this.store.markMeta()
     }
-    await this.sendContent(chatId, { sticker: fs.readFileSync(file) } as AnyMessageContent)
+    await this.sendContent(chatId, stickerContent(fs.readFileSync(file)))
   }
 
   /** contact card: the hidden id (LID) becomes the real number when WhatsApp knows it */
@@ -2708,6 +2715,7 @@ export class WaService implements ChatService {
     const sa = obj?.syncAction
     const st: proto.SyncActionValue.IStickerAction | undefined = sa?.value?.stickerAction
     if (!st) return
+    this.diag.stickerSync++
     const index: string[] = Array.isArray(sa?.index) ? sa.index : []
     const id = (index[1] && /^[\w+/=-]+$/.test(index[1]) ? createHash('sha1').update(index[1]).digest('hex').slice(0, 32) : undefined) ?? stickerIdOf(st as any)
     const list = this.store.meta.stickers
@@ -2766,6 +2774,87 @@ export class WaService implements ChatService {
     this.emitStickers()
   }
 
+  // ---------- stickers from your chats + stickers made here ----------
+
+  private noteSticker(chatId: string, m: WAMessage) {
+    const sm = normalizeMessageContent(m.message ?? undefined)?.stickerMessage
+    if (!sm || !m.key.id || sm.isLottie) return
+    const id = stickerIdOf(sm)
+    const list = (this.store.meta.seenStickers ??= [])
+    const i = list.findIndex((s) => s.id === id)
+    const ts = tsOf(m)
+    const mine = !!m.key.fromMe
+    if (i >= 0) {
+      const cur = list[i]
+      // keep the newest copy, and remember if you ever sent it yourself
+      if (ts > cur.ts) list[i] = { id, chatId, msgId: m.key.id, ts, mine: mine || cur.mine }
+      else if (mine && !cur.mine) cur.mine = true
+      else return
+    } else {
+      list.push({ id, chatId, msgId: m.key.id, ts, mine })
+      if (list.length > 400) {
+        list.sort((a, b) => Number(!!b.mine) - Number(!!a.mine) || b.ts - a.ts)
+        list.length = 300
+      }
+    }
+    this.store.markMeta()
+  }
+
+  /** one time: look through the stored chats for stickers (off the main path, a chat file at a time) */
+  private backfillRunning = false
+  private async backfillSeenStickers() {
+    const done = new Set(this.store.meta.migrations ?? [])
+    if (done.has('seen-stickers-v1') || this.backfillRunning) return
+    this.backfillRunning = true
+    try {
+      const dir = path.join(this.store.dir, 'msgs')
+      for (const f of fs.readdirSync(dir)) {
+        if (!f.endsWith('.json') || this.stopped) continue
+        const text = await fs.promises.readFile(path.join(dir, f), 'utf8').catch(() => '')
+        if (!text.includes('stickerMessage')) continue
+        try {
+          const raw = JSON.parse(text, BufferJSON.reviver) as { m?: WAMessage[] }
+          const chatId = f.slice(0, -5)
+          for (const m of raw.m ?? []) if (normalizeMessageContent(m.message ?? undefined)?.stickerMessage) this.noteSticker(chatId, m)
+        } catch {}
+        await new Promise((r) => setImmediate(r))
+      }
+      done.add('seen-stickers-v1')
+      this.store.meta.migrations = [...done]
+      this.store.markMeta()
+    } finally {
+      this.backfillRunning = false
+    }
+  }
+
+  seenStickers() {
+    const fav = new Set(this.store.meta.stickers.map((s) => s.id))
+    return (this.store.meta.seenStickers ?? [])
+      .filter((s) => !fav.has(s.id) && this.store.chats.has(s.chatId))
+      .sort((a, b) => Number(!!b.mine) - Number(!!a.mine) || b.ts - a.ts)
+      .slice(0, 120)
+  }
+
+  async sendStickerFrom(chatId: string, fromChatId: string, msgId: string) {
+    const file = await this.media(fromChatId, msgId)
+    await this.sendContent(chatId, stickerContent(fs.readFileSync(file)))
+  }
+
+  /** a sticker made in the app: 512×512 WebP from the renderer, kept with your stickers */
+  addSticker(data: Uint8Array, animated: boolean): string {
+    const buf = Buffer.from(data)
+    if (buf.length < 64 || buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') throw new Error('Não é uma figurinha válida')
+    if (buf.length > 1024 * 1024) throw new Error('Figurinha grande demais (máx. 1 MB)')
+    const id = 'made' + createHash('sha1').update(buf).digest('hex').slice(0, 28)
+    fs.writeFileSync(this.stickerPath(id), buf)
+    const list = this.store.meta.stickers
+    if (!list.some((s) => s.id === id)) list.push({ id, source: 'made', animated, width: 512, height: 512, ts: Date.now() })
+    this.store.meta.removedStickers = this.store.meta.removedStickers.filter((x) => x !== id)
+    this.store.markMeta()
+    this.emitStickers()
+    return id
+  }
+
   private async retryStickerDownloads() {
     for (const s of this.store.meta.stickers) if (!fs.existsSync(this.stickerPath(s.id))) await this.downloadSticker(s)
   }
@@ -2806,6 +2895,12 @@ export class WaService implements ChatService {
     this.store.markMeta()
     this.emitStickers()
   }
+}
+
+/** animated WebP (has ANIM/ANMF chunks) must say so, or phones show only the first frame */
+function stickerContent(buf: Buffer): AnyMessageContent {
+  const animated = buf.indexOf('ANMF', 12, 'ascii') > 0
+  return { sticker: buf, isAnimated: animated, width: 512, height: 512 } as AnyMessageContent
 }
 
 /** errors go to the log file (wired in main) instead of crashing anything */

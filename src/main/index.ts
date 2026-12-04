@@ -993,6 +993,9 @@ function registerIpc() {
   })
   ipcMain.handle('pairingCode', (_e, phone: string) => wa.pairingCode(phone))
   ipcMain.handle('resyncStickers', () => wa.resyncStickers())
+  ipcMain.handle('addSticker', (_e, data: Uint8Array, animated: boolean) => wa.addSticker(data, !!animated))
+  ipcMain.handle('seenStickers', () => wa.seenStickers())
+  ipcMain.handle('sendStickerFrom', (_e, chatId: string, fromChatId: string, msgId: string) => wa.sendStickerFrom(chatId, fromChatId, msgId))
   ipcMain.handle('diagnostics', () => {
     const accounts = [...live.values()].map((a) => ({
       kind: a.wa.kind,

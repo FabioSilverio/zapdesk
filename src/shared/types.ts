@@ -190,7 +190,8 @@ export interface FavSticker {
   ready: boolean
   w?: number
   h?: number
-  source: 'account' | 'local'
+  source: 'account' | 'local' | 'made'
+  animated?: boolean
 }
 
 export type ThemeId = 'verde' | 'grafite' | 'mocha' | 'latte' | 'claro'
@@ -236,6 +237,8 @@ export interface Settings {
   hoverPeek: boolean
   /** transcribe voice notes you receive as soon as they show up (needs the engine downloaded) */
   autoTranscribe: boolean
+  /** sticker maker + "Usadas nas conversas" in the sticker panel (off = just your favorites) */
+  stickerTools?: boolean
   /** leve = no glass/blur/animations, fewer background downloads; auto = leve on a slow PC */
   performance?: 'auto' | 'leve' | 'completo'
   lockMinutes: number
@@ -413,6 +416,12 @@ export interface ZapApi {
   forgotPin(): Promise<void>
   pairingCode(phone: string): Promise<string>
   resyncStickers(): Promise<void>
+  /** a sticker made in the app (512×512 WebP) → saved with your stickers; returns its id */
+  addSticker(data: Uint8Array, animated: boolean): Promise<string>
+  /** stickers from your chats (the ones you sent first), newest first */
+  seenStickers(): Promise<{ id: string; chatId: string; msgId: string; ts: number; mine?: boolean }[]>
+  /** sends a sticker that's in a chat (from "Usadas nas conversas") */
+  sendStickerFrom(chatId: string, fromChatId: string, msgId: string): Promise<void>
   /** sync report (no message content) to paste when something doesn't arrive */
   diagnostics(): Promise<string>
   favSticker(chatId: string, msgId: string, fav: boolean): Promise<void>

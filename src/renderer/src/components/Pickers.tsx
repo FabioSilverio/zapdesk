@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { toast, useStore, zap } from '../state'
 import { showMenu } from './overlays'
-import { Refresh, StickerIcon, X } from './icons'
+import { Plus, Refresh, StickerIcon, Star, X } from './icons'
+import { openStickerMaker } from './StickerMaker'
+
+type Seen = Awaited<ReturnType<typeof zap.seenStickers>>[number]
 
 let handler: ((emoji: string) => void) | null = null
 let cached: { el: HTMLElement; key: string } | null = null
@@ -94,7 +97,20 @@ export function EmojiPopover({ onPick, onClose, style }: { onPick: (e: string) =
 export function StickerPopover({ chatId, onClose }: { chatId: string; onClose: () => void }) {
   const stickers = useStore((s) => s.stickers)
   const conn = useStore((s) => s.conn)
+  const tools = useStore((s) => s.settings?.stickerTools !== false && (s.accounts.find((a) => a.active)?.kind ?? 'wa') === 'wa')
   const [busy, setBusy] = useState(false)
+  const [seen, setSeen] = useState<Seen[]>([])
+  useEffect(() => {
+    if (!tools) return
+    zap
+      .seenStickers()
+      .then(setSeen)
+      .catch(() => {})
+  }, [tools, stickers.length])
+  const sendSeen = (s: Seen) => {
+    onClose()
+    zap.sendStickerFrom(chatId, s.chatId, s.msgId).catch((e) => toast(e?.message ?? 'Não enviou'))
+  }
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', k)
@@ -114,7 +130,19 @@ export function StickerPopover({ chatId, onClose }: { chatId: string; onClose: (
     <motion.div {...pop} className="popover sticker-pop" onMouseDown={(e) => e.stopPropagation()}>
       <div className="pop-head">
         <StickerIcon size={15} />
-        <span>Figurinhas favoritas</span>
+        <span>Figurinhas</span>
+        {tools && (
+          <button
+            className="icon-btn sm"
+            title="Criar figurinha de foto, GIF ou vídeo"
+            onClick={() => {
+              onClose()
+              openStickerMaker(chatId)
+            }}
+          >
+            <Plus size={15} />
+          </button>
+        )}
         <button className={'icon-btn sm' + (busy ? ' spin' : '')} title="Reimportar da conta" disabled={busy || conn !== 'open'} onClick={() => void resync()}>
           <Refresh size={15} />
         </button>
@@ -122,6 +150,8 @@ export function StickerPopover({ chatId, onClose }: { chatId: string; onClose: (
           <X size={14} />
         </button>
       </div>
+      <div className="sticker-scroll">
+      {stickers.length > 0 && tools && <div className="sticker-sec">Favoritas e criadas aqui</div>}
       {stickers.length ? (
         <div className="sticker-grid">
           {stickers.map((s) => (
@@ -129,7 +159,7 @@ export function StickerPopover({ chatId, onClose }: { chatId: string; onClose: (
               key={s.id}
               className="sticker-cell"
               disabled={!s.ready}
-              title={s.source === 'account' ? 'Da sua conta' : 'Favoritada aqui'}
+              title={s.source === 'account' ? 'Da sua conta' : s.source === 'made' ? 'Criada aqui' : 'Favoritada aqui'}
               onClick={() => {
                 onClose()
                 zap.sendSticker(chatId, s.id).catch((e) => toast(e?.message ?? 'Não enviou'))
@@ -142,11 +172,50 @@ export function StickerPopover({ chatId, onClose }: { chatId: string; onClose: (
         </div>
       ) : (
         <div className="pop-empty">
-          Nenhuma figurinha ainda.
+          Nenhuma favorita ainda.
           <br />
-          As favoritas da sua conta chegam no primeiro sync — ou clique com o botão direito numa figurinha recebida → <b>Favoritar</b>.
+          Botão direito numa figurinha recebida → <b>Favoritar</b>
+          {tools ? (
+            <>
+              , ou <b>+</b> pra criar uma.
+            </>
+          ) : (
+            '.'
+          )}
         </div>
       )}
+      {tools && seen.length > 0 && (
+        <>
+          <div className="sticker-sec">Usadas nas conversas</div>
+          <div className="sticker-grid">
+            {seen.map((s) => (
+              <button
+                key={s.id}
+                className="sticker-cell"
+                title={s.mine ? 'Você já mandou esta' : 'Recebida numa conversa'}
+                onClick={() => sendSeen(s)}
+                onContextMenu={(e) =>
+                  showMenu(e, [
+                    { label: 'Enviar', onClick: () => sendSeen(s) },
+                    {
+                      label: 'Favoritar',
+                      icon: <Star size={15} />,
+                      onClick: () =>
+                        void zap
+                          .favSticker(s.chatId, s.msgId, true)
+                          .then(() => toast('Figurinha favoritada ⭐'))
+                          .catch((err) => toast(err?.message ?? 'Não favoritou'))
+                    }
+                  ])
+                }
+              >
+                <img src={`zap://media/${encodeURIComponent(s.chatId)}/${encodeURIComponent(s.msgId)}`} alt="" loading="lazy" draggable={false} onError={(e) => ((e.currentTarget.parentElement as HTMLElement).style.display = 'none')} />
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      </div>
     </motion.div>
   )
 }

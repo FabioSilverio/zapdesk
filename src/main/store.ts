@@ -35,9 +35,18 @@ export interface ContactRec {
   tgHash?: string
 }
 
+export interface SeenSticker {
+  id: string
+  chatId: string
+  msgId: string
+  ts: number
+  mine?: boolean
+}
+
 export interface StickerRec {
   id: string
-  source: 'account' | 'local'
+  source: 'account' | 'local' | 'made'
+  animated?: boolean
   url?: string
   directPath?: string
   mediaKey?: string
@@ -64,6 +73,8 @@ export interface Meta {
   lidToPn: Record<string, string>
   stickers: StickerRec[]
   removedStickers: string[]
+  /** stickers seen in your chats (yours first), newest first: the "Usadas nas conversas" section */
+  seenStickers?: SeenSticker[]
   waVersion?: [number, number, number]
   scheduled: ScheduledMsg[]
   reminders: Reminder[]

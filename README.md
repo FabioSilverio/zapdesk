@@ -58,3 +58,5 @@ Configurações e PIN em `%APPDATA%\zapdesk\app.json`, lista de contas em `accou
 `ZAP_DEMO=1` abre com conversas falsas (sem login) para testar a interface.
 
 As fontes SF Pro da Apple não vêm no repositório (licença). Se você tiver os arquivos, coloque `sf-pro-display-400.otf`, `-500`, `-700`, `-300-italic` e `-600-italic` em `src/renderer/src/assets/fonts/` e elas entram no build.
+
+Feito também com o Grok.

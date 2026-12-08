@@ -9,6 +9,7 @@ import { getState, openChat, openChatMedia, orderedChats, setState, toast, useSt
 import { colorOf, initials, listTime } from '../format'
 import { Avatar } from './Avatar'
 import { HoverPeek, peekEnter, peekLeave } from './HoverPeek'
+import { openFeed } from './Feed'
 import { askConfirm, askText, showMenu, type MenuItem } from './overlays'
 import { DownloadIcon, PlaneIcon, Archive, Bell, BellOff, BlockIcon, Check, Chevron, ExportIcon, Gear, Ghost, LockIcon, PhotoIcon, PinIcon, Plus, Search, Star, Trash, X } from './icons'
 
@@ -346,7 +347,11 @@ const bulk = (list: () => UiChat[], where: string): MenuItem[] => {
 /** Telegram folders as tabs, like in the Telegram app (with unread count per folder) */
 function FolderTabs() {
   const folders = useStore((s) => s.folders)
-  const cur = useStore((s) => s.folder)
+  const folderNow = useStore((s) => s.folder)
+  const feed = useStore((s) => !!s.feed)
+  const isTg = useStore((s) => s.accounts.find((a) => a.active)?.kind === 'tg')
+  // the feed tab takes the highlight while the feed is on screen
+  const cur = feed ? 'feed' : folderNow
   const chats = useStore((s) => s.chats)
   const counts = useMemo(() => {
     const m = new Map<number, number>()
@@ -356,8 +361,8 @@ function FolderTabs() {
     }
     return m
   }, [chats])
-  if (!folders.length) return null
-  const tabs: { id: number | null; title: string; emoji?: string }[] = [{ id: null, title: 'Todas' }, ...folders]
+  if (!folders.length && !isTg) return null
+  const tabs: { id: number | null | 'feed'; title: string; emoji?: string }[] = [{ id: null, title: 'Todas' }, ...(isTg ? [{ id: 'feed' as const, title: 'Feed' }] : []), ...folders]
   return (
     <div
       className="folder-tabs no-drag"
@@ -367,23 +372,31 @@ function FolderTabs() {
       }}
     >
       {tabs.map((f) => {
-        const n = f.id == null ? 0 : (counts.get(f.id) ?? 0)
+        const id = f.id
+        const n = id == null || id === 'feed' ? 0 : (counts.get(id) ?? 0)
+        if (id === 'feed')
+          return (
+            <button key="feed" className={'folder-tab' + (cur === 'feed' ? ' on' : '')} title="Os posts de todos os canais, em ordem de chegada" onClick={openFeed}>
+              {cur === 'feed' && <motion.span layoutId="folder-pill" className="folder-pill" transition={{ type: 'spring', stiffness: 520, damping: 40 }} />}
+              <span className="folder-name">Feed</span>
+            </button>
+          )
         return (
           <button
-            key={f.id ?? 'all'}
-            className={'folder-tab' + (cur === f.id ? ' on' : '')}
-            onClick={() => setState({ folder: f.id })}
+            key={id ?? 'all'}
+            className={'folder-tab' + (cur === id ? ' on' : '')}
+            onClick={() => setState({ folder: id, feed: false })}
             onContextMenu={(e) =>
               showMenu(
                 e,
                 bulk(
-                  () => Object.values(getState().chats).filter((c) => (f.id == null ? !c.archived : c.folders?.includes(f.id))),
-                  f.id == null ? 'todas as conversas' : 'a pasta ' + f.title
+                  () => Object.values(getState().chats).filter((c) => (id == null ? !c.archived : c.folders?.includes(id))),
+                  id == null ? 'todas as conversas' : 'a pasta ' + f.title
                 )
               )
             }
           >
-            {cur === f.id && <motion.span layoutId="folder-pill" className="folder-pill" transition={{ type: 'spring', stiffness: 520, damping: 40 }} />}
+            {cur === id && <motion.span layoutId="folder-pill" className="folder-pill" transition={{ type: 'spring', stiffness: 520, damping: 40 }} />}
             <span className="folder-name">
               {f.emoji ? f.emoji + ' ' : ''}
               {f.title}

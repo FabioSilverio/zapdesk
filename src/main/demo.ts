@@ -214,7 +214,8 @@ export function seedTgDemo(store: Store) {
     ['tg:-1002', 'Notícias Tech', 'channel', 12],
     ['tg:102', 'Pedro', 'user', 0, true],
     ['tg:103', 'BotFather', 'bot', 0],
-    ['tg:-1003', 'Família', 'group', 0]
+    ['tg:-1003', 'Família', 'group', 0],
+    ['tg:-1004', 'Esporte Agora', 'channel', 3]
   ]
   let k = 0
   for (const [id, name, t, unread, contact] of chats) {
@@ -249,6 +250,9 @@ export function seedTgDemo(store: Store) {
   rec(g, 12, true, 'Eu uso! Tô fazendo um cliente com ele', 4700)
   rec(g, 13, false, 'Show 🚀', 300, { sender: 'tg:202', senderName: 'Rafael', reactions: [{ e: '🔥', by: ['me', 'u1', 'u2'] }, { e: '✍️', by: ['u3'] }] })
   rec('tg:-1002', 20, false, '🇧🇷 *Lançamento:* nova versão do Electron com suporte a ~vidro~ materiais nativos no Windows 11', 1800)
+  rec('tg:-1004', 60, false, '⚽ Fim de jogo: 2 x 1, virada nos acréscimos', 5400, { reactions: [{ e: '🔥', by: ['u1', 'u2', 'u3'] }, { e: '🤩', by: ['u4'], custom: '5368324170671202286' }] })
+  rec('tg:-1002', 21, false, 'Resumo da semana: 3 lançamentos e uma correção de segurança importante', 3600, { reactions: [{ e: '👍', by: ['me', 'u1'] }] })
+  rec('tg:-1004', 61, false, '🏁 Largada da F1 daqui a 10 minutos', 900)
   rec('tg:102', 30, false, 'Bora jogar hoje?', 90000)
   rec('tg:103', 40, false, 'I can help you create and manage Telegram bots.', 200000)
   rec('tg:-1003', 50, false, 'Almoço domingo na vó 🍝', 40000, { sender: 'tg:204', senderName: 'Mãe' })

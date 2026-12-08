@@ -14,6 +14,7 @@ import { PollBody } from './Poll'
 import { isVoice, transcribeMsg, useTranscript } from '../transcribe'
 import { grabPoster, grabbedPoster, posterUrl } from '../posters'
 import { MentionCtx, openPerson, personMenu } from './People'
+import { peekHandlers } from './Reactors'
 
 const cleanErr = (e: unknown) => cleanError(e) || 'Não deu certo'
 
@@ -421,15 +422,17 @@ interface Props {
   burstTail?: boolean
   onOpenImage: (m: UiMessage) => void
   onReactMore: (m: UiMessage, x: number, y: number) => void
+  /** in the Telegram channel feed: no day separators (each post carries its channel and date) */
+  feed?: boolean
 }
 
-export const Message = memo(function Message({ m, prev, isGroup, fresh, burst, burstTail, onOpenImage, onReactMore }: Props) {
+export const Message = memo(function Message({ m, prev, isGroup, fresh, burst, burstTail, onOpenImage, onReactMore, feed }: Props) {
   const listMode = useStore((s) => s.settings?.appearance.messages === 'lista')
   const chatName = useStore((s) => s.chats[m.chatId]?.name)
   const meId = useStore((s) => s.me?.id)
   const batchBusy = useStore((s) => (burstTail && s.batchSave?.chatId === m.chatId ? s.batchSave : undefined))
   const allowed = useStore((s) => s.reactionSets[m.chatId])
-  const showDay = !prev || !sameDay(prev.ts, m.ts)
+  const showDay = !feed && (!prev || !sameDay(prev.ts, m.ts))
   const grouped = !showDay && prev && prev.fromMe === m.fromMe && prev.sender === m.sender && prev.kind !== 'system' && m.ts - prev.ts < 5 * 60_000
 
   const day = showDay ? (
@@ -446,8 +449,9 @@ export const Message = memo(function Message({ m, prev, isGroup, fresh, burst, b
       </div>
     )
 
-  const react = (e: string) => zap.react(m.chatId, m.id, e).catch((err) => toast(err?.message ?? 'Não reagiu'))
-  const reply = () => setState({ replyTo: m, editing: undefined })
+  const react = (e: string) => zap.react(m.chatId, m.id, e).catch((err) => toast(cleanErr(err)))
+  // from the feed, replying opens the channel with the reply ready
+  const reply = () => (feed ? void openChat(m.chatId).then(() => setState({ replyTo: m, editing: undefined })) : setState({ replyTo: m, editing: undefined }))
   const edit = () => setState({ editing: m, replyTo: undefined })
   const emojiOnly = m.kind === 'text' && isEmojiOnly(m.text)
   const bare = m.kind === 'sticker' || emojiOnly
@@ -669,7 +673,16 @@ export const Message = memo(function Message({ m, prev, isGroup, fresh, burst, b
             {m.reactions?.length ? (
               <motion.div className="reactions" initial={{ opacity: 0, scale: 0.6, y: -4 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.6 }} transition={{ type: 'spring', stiffness: 600, damping: 28 }}>
                 {m.reactions.map((r) => (
-                  <motion.button layout key={r.e} className={'reaction' + (r.by.includes('me') ? ' mine' : '')} onClick={() => void react(r.e)} title={r.by.length + (r.by.length > 1 ? ' pessoas' : ' pessoa')}>
+                  <motion.button
+                    layout
+                    key={r.custom ?? r.e}
+                    className={'reaction' + (r.by.includes('me') ? ' mine' : '')}
+                    onClick={() => {
+                      setState({ reactorsPeek: undefined })
+                      void react(r.custom ? 'custom:' + r.custom : r.e)
+                    }}
+                    {...peekHandlers(m, r)}
+                  >
                     {r.e}
                     {r.by.length > 1 && <span>{r.by.length}</span>}
                   </motion.button>

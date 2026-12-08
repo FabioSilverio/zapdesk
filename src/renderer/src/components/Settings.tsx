@@ -51,8 +51,9 @@ const Row = ({ label, hint, children }: { label: string; hint?: string; children
   </div>
 )
 
-function AppearanceTab({ a }: { a: Appearance }) {
+function AppearanceTab({ a, tgTheme }: { a: Appearance; tgTheme: boolean }) {
   const theme = themeOf(a.theme)
+  const hasTg = useStore((s) => s.accounts.some((x) => x.kind === 'tg'))
   return (
     <>
       <h4>Tema</h4>
@@ -75,6 +76,11 @@ function AppearanceTab({ a }: { a: Appearance }) {
           </button>
         ))}
       </div>
+      {hasTg && (
+        <Row label="Telegram com visual próprio" hint="Na conta do Telegram o Zapdesk fica grafite e azul, qualquer que seja o tema escolhido acima">
+          <Toggle on={tgTheme} onChange={(telegramTheme) => void updateSettings({ telegramTheme })} />
+        </Row>
+      )}
 
       <h4>Cor de destaque</h4>
       <div className="swatches">
@@ -451,7 +457,7 @@ export function SettingsModal() {
           <button className="icon-btn set-close" onClick={close}>
             <X />
           </button>
-          {tab === 'look' && <AppearanceTab a={s.appearance} />}
+          {tab === 'look' && <AppearanceTab a={s.appearance} tgTheme={s.telegramTheme !== false} />}
           {tab === 'tools' && <ToolsTab s={s} />}
           {tab === 'notif' && (
             <>

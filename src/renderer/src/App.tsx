@@ -11,6 +11,8 @@ import { OverlayHost } from './components/overlays'
 import { PersonCardHost } from './components/People'
 import { ForwardHost } from './components/Forward'
 import { StickerMakerHost } from './components/StickerMaker'
+import { ReactorsHost } from './components/Reactors'
+import { FeedView } from './components/Feed'
 import { preloadEmoji } from './components/Pickers'
 import { Safe } from './components/Safe'
 import { onWhisperFailed, onWhisperReady, watchTranscripts } from './transcribe'
@@ -116,9 +118,12 @@ export function App() {
     void boot().then(preloadEmoji)
   }, [])
 
+  // the Telegram account has its own look (Configurações → Aparência can turn it off)
+  const feedOn = useStore((s) => !!s.feed && s.accounts.find((a) => a.active)?.kind === 'tg')
+  const tgLook = useStore((s) => s.settings?.telegramTheme !== false && s.accounts.find((a) => a.active)?.kind === 'tg')
   useEffect(() => {
-    if (appearance) applyAppearance(appearance, lite)
-  }, [appearance, lite])
+    if (appearance) applyAppearance(appearance, lite, tgLook)
+  }, [appearance, lite, tgLook])
 
   // transcription engine finished (or failed) downloading: run / release the voice notes that were waiting
   const whisperReady = useStore((s) => s.whisper.ready)
@@ -235,6 +240,9 @@ export function App() {
         if (s.settingsOpen || s.replyTo || s.editing || s.mediaOpen || document.querySelector('.popover, .menu, .lightbox, .scrim, .dialog, .send-sheet, .media-drawer')) return
         ;(document.activeElement as HTMLElement | null)?.blur()
         void openChat(null)
+      } else if (e.key === 'Escape' && s.feed && !s.active && !e.defaultPrevented && (s.settings?.escClosesChat || narrow)) {
+        if (document.querySelector('.popover, .menu, .lightbox, .scrim, .dialog')) return
+        setState({ feed: false })
       }
     }
     window.addEventListener('keydown', k)
@@ -254,8 +262,8 @@ export function App() {
         {needLogin ? (
           <Login />
         ) : (
-          <div className={'shell' + (narrow ? ' narrow' : '') + (narrow && active ? ' show-chat' : '')}>
-            {(!narrow || !active) && (
+          <div className={'shell' + (narrow ? ' narrow' : '') + (narrow && (active || feedOn) ? ' show-chat' : '')}>
+            {(!narrow || (!active && !feedOn)) && (
               <Safe name="sidebar" autoRetryMs={1500} fallback={<aside className="sidebar" />}>
                 <Sidebar />
               </Safe>
@@ -263,6 +271,10 @@ export function App() {
             {active ? (
               <Safe name="chat" resetKey={active.id} fallback={<section className="chat empty"><div className="chat-head drag" /><div className="empty-state"><p>Não deu pra abrir essa conversa agora.</p><button className="btn" onClick={() => void openChat(null)}>Voltar</button></div></section>}>
                 <ChatView chat={active} narrow={narrow} />
+              </Safe>
+            ) : feedOn ? (
+              <Safe name="feed" fallback={<Empty />}>
+                <FeedView />
               </Safe>
             ) : (
               !narrow && <Empty />
@@ -280,6 +292,7 @@ export function App() {
       <PersonCardHost />
       <ForwardHost />
       <StickerMakerHost />
+      <ReactorsHost />
       <Toast />
     </MotionConfig>
   )

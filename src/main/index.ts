@@ -958,6 +958,8 @@ function registerIpc() {
   ipcMain.handle('starMessage', (_e, chatId: string, msgId: string, star: boolean) => wa.starMessage(chatId, msgId, !!star))
   ipcMain.handle('starred', () => wa.starredMessages())
   ipcMain.handle('reactionsFor', (_e, chatId: string) => wa.reactionsFor(chatId))
+  ipcMain.handle('reactors', (_e, chatId: string, msgId: string) => wa.reactors(chatId, msgId))
+  ipcMain.handle('feed', (_e, beforeTs?: number) => wa.feed(typeof beforeTs === 'number' ? beforeTs : undefined))
   ipcMain.handle('votePoll', (_e, chatId: string, msgId: string, options: number[]) => wa.votePoll(chatId, msgId, options))
   ipcMain.handle('sendPoll', (_e, chatId: string, name: string, options: string[], multi: boolean) => wa.sendPoll(chatId, name, options, multi))
   ipcMain.handle('read', (_e, chatId: string) => (win?.isFocused() && !lock.locked ? wa.read(chatId) : undefined))

@@ -18,7 +18,7 @@ import { getPeerId, strippedPhotoToJpg } from 'telegram/Utils.js'
 import bigInt from 'big-integer'
 import QRCode from 'qrcode'
 import type { WAMessage } from 'baileys'
-import type { ChatAction, ConnState, FavSticker, Folder, MainEvent, MsgKind, PersonInfo, PollInfo, Reaction, Reminder, ScheduledMsg, SharedItems, SharedLink, UiChat, UiMessage } from '@shared/types'
+import type { ChatAction, ConnState, FavSticker, Folder, MainEvent, MsgKind, PersonInfo, PollInfo, Reaction, ReactorList, Reminder, ScheduledMsg, SharedItems, SharedLink, UiChat, UiMessage } from '@shared/types'
 import { readJson, writeAtomic, type ChatRec, type StickerRec, type Store } from './store'
 import { extractUrls, plain, voicePreview } from './normalize'
 import { TgFile } from './tgfile'
@@ -883,6 +883,7 @@ export class TgService implements ChatService {
       }
     }
     ui.reactions = this.reactionsOf(msg.reactions)
+    this.wantAlts(chatId, rec)
     return rec
   }
 
@@ -890,12 +891,14 @@ export class TgService implements ChatService {
     const results: any[] = r?.results ?? []
     const out: Reaction[] = []
     for (const x of results) {
-      const e = x.reaction instanceof Api.ReactionEmoji ? tgEmoji(x.reaction.emoticon) : x.reaction instanceof Api.ReactionCustomEmoji ? '⭐' : undefined
+      // Premium animated emoji: shown as the emoji it stands for (fetched once, see wantAlt); paid = Telegram Stars
+      const custom = x.reaction instanceof Api.ReactionCustomEmoji ? String(x.reaction.documentId) : x.reaction instanceof Api.ReactionPaid ? 'paid' : undefined
+      const e = x.reaction instanceof Api.ReactionEmoji ? tgEmoji(x.reaction.emoticon) : custom === 'paid' ? '⭐' : custom ? this.emojiAlt(custom) : undefined
       if (!e || !x.count) continue
       const mine = x.chosenOrder !== undefined && x.chosenOrder !== null
       const by: string[] = mine ? ['me'] : []
       while (by.length < x.count) by.push('u' + by.length)
-      out.push({ e, by })
+      out.push(custom ? { e, by, custom } : { e, by })
     }
     return out.length ? out : undefined
   }
@@ -1028,8 +1031,161 @@ export class TgService implements ChatService {
     const rec = this.store.getMessage(chatId, msgId) as unknown as TgRec | undefined
     if (!rec) return
     rec.ui.reactions = this.reactionsOf(reactions)
+    this.wantAlts(chatId, rec)
     this.store.putMessage(chatId, rec as unknown as WAMessage)
     this.queueMsg(chatId, rec)
+  }
+
+  // ---------- Premium (custom) emoji reactions: shown as the plain emoji they stand for ----------
+  private altWanted = new Map<string, Set<string>>()
+  private altTimer?: ReturnType<typeof setTimeout>
+
+  private emojiAlt(docId: string): string {
+    return ((this.store.meta as any).tgEmojiAlt?.[docId] as string | undefined) ?? '✨'
+  }
+
+  /** remembers messages whose custom-emoji reactions still need their look-alike emoji, then asks Telegram (batched) */
+  private wantAlts(chatId: string, rec: TgRec) {
+    const known = (this.store.meta as any).tgEmojiAlt ?? {}
+    for (const r of rec.ui.reactions ?? []) {
+      if (!r.custom || r.custom === 'paid' || known[r.custom]) continue
+      let set = this.altWanted.get(r.custom)
+      if (!set) this.altWanted.set(r.custom, (set = new Set()))
+      if (set.size < 200) set.add(chatId + '\u0000' + rec.key.id)
+    }
+    if (this.altWanted.size && !this.altTimer) this.altTimer = setTimeout(() => void this.fetchAlts(), 1500)
+  }
+
+  private async fetchAlts() {
+    this.altTimer = undefined
+    if (this.conn !== 'open' || !this.client) {
+      if (this.altWanted.size) this.altTimer = setTimeout(() => void this.fetchAlts(), 30_000)
+      return
+    }
+    const ids = [...this.altWanted.keys()].slice(0, 100)
+    try {
+      const docs: any[] = await this.client.invoke(new Api.messages.GetCustomEmojiDocuments({ documentId: ids.map(big) }))
+      const alts: Record<string, string> = ((this.store.meta as any).tgEmojiAlt ??= {})
+      for (const d of docs ?? []) {
+        const attr = (d?.attributes ?? []).find((a: any) => a instanceof Api.DocumentAttributeCustomEmoji)
+        if (attr?.alt) alts[String(d.id)] = tgEmoji(attr.alt)
+      }
+      this.store.markMeta()
+      for (const id of ids) {
+        const where = this.altWanted.get(id)
+        this.altWanted.delete(id)
+        const alt = alts[id]
+        if (!alt || !where) continue
+        for (const key of where) {
+          const [chatId, msgId] = key.split('\u0000')
+          const rec = this.store.getMessage(chatId, msgId) as unknown as TgRec | undefined
+          if (!rec?.ui.reactions?.some((r) => r.custom === id)) continue
+          rec.ui.reactions = rec.ui.reactions.map((r) => (r.custom === id ? { ...r, e: alt } : r))
+          this.store.putMessage(chatId, rec as unknown as WAMessage)
+          this.queueMsg(chatId, rec)
+        }
+      }
+    } catch (err) {
+      logError('tg emoji alts', err)
+      for (const id of ids) this.altWanted.delete(id)
+    }
+    if (this.altWanted.size) this.altTimer = setTimeout(() => void this.fetchAlts(), 1500)
+  }
+
+  // ---------- who reacted ----------
+  async reactors(chatId: string, msgId: string): Promise<ReactorList> {
+    const rec = this.store.getMessage(chatId, msgId) as unknown as TgRec | undefined
+    const reactions = rec?.ui.reactions ?? []
+    const c = this.store.chats.get(chatId)
+    const t = c?.tg?.t
+    const pessoas = (n: number) => `${n} ${n === 1 ? 'pessoa' : 'pessoas'}`
+    // without the list: you, the other person in a private chat, or just how many
+    const rough = (note?: string): ReactorList => ({
+      note,
+      groups: reactions.map((r) => {
+        const mine = r.by.includes('me')
+        const others = r.by.length - (mine ? 1 : 0)
+        const who = mine ? ['Você'] : []
+        if (others > 0) who.push((t === 'user' || t === 'bot') && c && others === 1 ? this.chatName(c) : (mine ? 'e mais ' : '') + pessoas(others))
+        return { e: r.e, custom: r.custom, who }
+      })
+    })
+    if (!reactions.length) return { groups: [] }
+    if (t === 'user' || t === 'bot' || t === 'self') return rough()
+    if (t === 'channel') return rough('O Telegram não mostra quem reagiu em canais')
+    if (this.conn !== 'open' || !this.client) return rough('Sem conexão agora: só dá pra ver quantas pessoas')
+    try {
+      const res: any = await this.client.invoke(new Api.messages.GetMessageReactionsList({ peer: await this.peer(chatId), id: Number(msgId), limit: 100 }))
+      const names = new Map<string, string>()
+      for (const e of [...(res.users ?? []), ...(res.chats ?? [])]) {
+        const id = this.remember(e)
+        if (id) names.set(id, nameOf(e))
+      }
+      const keyOf = (r: any) => (r instanceof Api.ReactionEmoji ? tgEmoji(r.emoticon) : r instanceof Api.ReactionCustomEmoji ? 'custom:' + String(r.documentId) : '')
+      const byKey = new Map<string, string[]>()
+      for (const pr of res.reactions ?? []) {
+        const k = keyOf(pr.reaction)
+        if (!k) continue
+        const id = toId(pr.peerId)
+        const name = pr.my || id === this.me?.id ? 'Você' : names.get(id) || this.store.contacts.get(id)?.name || 'Alguém'
+        const list = byKey.get(k) ?? []
+        name === 'Você' ? list.unshift(name) : list.push(name)
+        byKey.set(k, list)
+      }
+      const groups = reactions.map((r) => {
+        const who = byKey.get(r.custom ? 'custom:' + r.custom : r.e) ?? []
+        const missing = r.by.length - who.length
+        if (missing > 0) who.push((who.length ? 'e mais ' : '') + pessoas(missing))
+        return { e: r.e, custom: r.custom, who }
+      })
+      return { groups }
+    } catch (err) {
+      logError('tg reactors', err)
+      return rough('O Telegram não liberou a lista de quem reagiu aqui')
+    }
+  }
+
+  // ---------- channel feed ----------
+  /** channels whose new posts stream to the renderer even when not open (the feed is showing them) */
+  private feedChats = new Set<string>()
+  private feedFilledAt = 0
+
+  async feed(beforeTs?: number): Promise<UiMessage[]> {
+    const channels = [...this.store.chats.values()].filter((c) => c.tg?.t === 'channel' && !c.archived)
+    for (const c of channels) this.feedChats.add(c.id)
+    // first open (and every few minutes): bring each channel's newest posts, in the background
+    if (!beforeTs && this.conn === 'open' && Date.now() - this.feedFilledAt > 3 * 60_000) {
+      this.feedFilledAt = Date.now()
+      void this.fillFeed(channels.map((c) => c.id))
+    }
+    const all: TgRec[] = []
+    for (const c of channels) {
+      const v = this.visible(c.id)
+      let n = 0
+      for (let i = v.length - 1; i >= 0 && n < 60; i--) {
+        const r = v[i]
+        if (beforeTs && r.ui.ts >= beforeTs) continue
+        if (r.ui.kind === 'system') continue
+        all.push(r)
+        n++
+      }
+    }
+    all.sort((a, b) => b.ui.ts - a.ui.ts)
+    const fav = this.favIds()
+    return all
+      .slice(0, 60)
+      .reverse()
+      .map((r) => this.uiOf(r, fav))
+  }
+
+  private async fillFeed(ids: string[]) {
+    for (const id of ids) {
+      if (this.stopped || this.conn !== 'open') return
+      const c = this.store.chats.get(id)
+      if (c?.lastMsgId && this.store.getMessage(id, c.lastMsgId) && this.visible(id).length >= 10) continue
+      await this.fetchHistory(id, 0, 20).catch(() => {})
+      await new Promise((r) => setTimeout(r, 350))
+    }
   }
 
   private queueChat(id: string) {
@@ -1039,7 +1195,7 @@ export class TgService implements ChatService {
   }
 
   private queueMsg(chatId: string, rec: TgRec) {
-    if (!this.loaded.has(chatId)) return
+    if (!this.loaded.has(chatId) && !this.feedChats.has(chatId)) return
     let map = this.pendingMsgs.get(chatId)
     if (!map) this.pendingMsgs.set(chatId, (map = new Map()))
     map.set(rec.key.id, this.uiOf(rec))
@@ -1307,13 +1463,20 @@ export class TgService implements ChatService {
     const client = this.requireOpen()
     const rec = this.store.getMessage(chatId, msgId) as unknown as TgRec | undefined
     if (!rec) return
-    const mine = rec.ui.reactions?.find((r) => r.by.includes('me'))?.e
-    const remove = mine === emoji
+    // emoji = a plain emoji, or "custom:<id>" for a Premium animated one (a chip someone else put there)
+    const keyOf = (r: Reaction) => (r.custom ? 'custom:' + r.custom : r.e)
+    const mine = rec.ui.reactions?.find((r) => r.by.includes('me'))
+    const remove = !!mine && keyOf(mine) === emoji
+    const custom = emoji.startsWith('custom:') ? emoji.slice(7) : undefined
+    if (!remove && custom === 'paid') throw new Error('Reação paga com Estrelas: essa só dá pelo app do Telegram')
+    if (!remove && emoji === '⭐' && !custom) throw new Error('Essa reação é um emoji animado do Telegram Premium')
     // optimistic: Telegram keeps one reaction per person (non-premium)
-    const list = (rec.ui.reactions ?? []).map((r) => ({ e: r.e, by: r.by.filter((b) => b !== 'me') })).filter((r) => r.by.length)
+    const before = rec.ui.reactions
+    const list = (rec.ui.reactions ?? []).map((r) => ({ ...r, by: r.by.filter((b) => b !== 'me') })).filter((r) => r.by.length)
     if (!remove) {
-      const hit = list.find((r) => r.e === emoji)
-      hit ? hit.by.unshift('me') : list.push({ e: emoji, by: ['me'] })
+      const hit = list.find((r) => keyOf(r) === emoji)
+      if (hit) hit.by.unshift('me')
+      else list.push(custom ? { e: this.emojiAlt(custom), by: ['me'], custom } : { e: emoji, by: ['me'] })
     }
     rec.ui.reactions = list.length ? list : undefined
     this.store.putMessage(chatId, rec as unknown as WAMessage)
@@ -1323,11 +1486,18 @@ export class TgService implements ChatService {
         new Api.messages.SendReaction({
           peer: await this.peer(chatId),
           msgId: Number(msgId),
-          reaction: remove ? [] : [new Api.ReactionEmoji({ emoticon: emoji.replace(/️/g, '') })]
+          reaction: remove ? [] : [custom ? new Api.ReactionCustomEmoji({ documentId: big(custom) }) : new Api.ReactionEmoji({ emoticon: emoji.replace(/️/g, '') })]
         })
       )
     } catch (err: any) {
-      if (/REACTION_INVALID|REACTION_EMPTY/.test(String(err?.errorMessage ?? err))) throw new Error('Essa conversa não aceita essa reação no Telegram')
+      // put back what was there before
+      rec.ui.reactions = before
+      this.store.putMessage(chatId, rec as unknown as WAMessage)
+      this.queueMsg(chatId, rec)
+      const code = String(err?.errorMessage ?? err)
+      if (custom && /PREMIUM|REACTION_INVALID/.test(code)) throw new Error('Esse emoji animado é do Telegram Premium: só quem tem Premium pode usar')
+      if (/REACTIONS_TOO_MANY/.test(code)) throw new Error('Essa mensagem já tem o máximo de reações diferentes')
+      if (/REACTION_INVALID|REACTION_EMPTY/.test(code)) throw new Error('Essa conversa não aceita essa reação no Telegram')
       throw err
     }
   }

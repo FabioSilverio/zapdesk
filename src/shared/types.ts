@@ -15,6 +15,15 @@ export type MsgKind =
 export interface Reaction {
   e: string
   by: string[]
+  /** Telegram custom (Premium, animated) emoji: its document id; e is its look-alike emoji */
+  custom?: string
+}
+
+/** who reacted to a message, per emoji (names; "Você" first) */
+export interface ReactorList {
+  groups: { e: string; custom?: string; who: string[] }[]
+  /** why the names can't be shown (e.g. Telegram hides them in channels) */
+  note?: string
 }
 
 export interface QuotedRef {
@@ -239,6 +248,8 @@ export interface Settings {
   autoTranscribe: boolean
   /** sticker maker + "Usadas nas conversas" in the sticker panel (off = just your favorites) */
   stickerTools?: boolean
+  /** Telegram account gets its own look (graphite + blue), whatever the theme picked for the rest */
+  telegramTheme?: boolean
   /** leve = no glass/blur/animations, fewer background downloads; auto = leve on a slow PC */
   performance?: 'auto' | 'leve' | 'completo'
   lockMinutes: number
@@ -401,6 +412,9 @@ export interface ZapApi {
   starred(): Promise<UiMessage[]>
   /** reactions this chat accepts (null = any emoji: WhatsApp) */
   reactionsFor(chatId: string): Promise<string[] | null>
+  reactors(chatId: string, msgId: string): Promise<ReactorList>
+  /** Telegram: the newest channel posts, all channels together, oldest first (beforeTs = older page) */
+  feed(beforeTs?: number): Promise<UiMessage[]>
   /** options = indexes picked (empty = take your vote back) */
   votePoll(chatId: string, msgId: string, options: number[]): Promise<void>
   sendPoll(chatId: string, name: string, options: string[], multi: boolean): Promise<void>

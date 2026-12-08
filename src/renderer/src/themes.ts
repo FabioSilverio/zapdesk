@@ -139,6 +139,29 @@ export const THEMES: Theme[] = [
 
 export const themeOf = (id: ThemeId) => THEMES.find((t) => t.id === id) ?? THEMES[0]
 
+/** the Telegram account's own look: graphite black + Telegram blue, whatever theme the rest of Zapdesk uses */
+export const TELEGRAM_THEME: Theme = {
+  id: 'grafite',
+  name: 'Telegram',
+  scheme: 'dark',
+  accent: '#3e96f4',
+  outMix: 40,
+  swatches: [],
+  tokens: {
+    bg: '#141619',
+    'bg-side': '#0f1113',
+    'bg-elev': '#1d2025',
+    'bg-hover': '#1b1e23',
+    'bg-active': '#23272e',
+    line: 'rgba(170, 195, 230, 0.08)',
+    text: '#e7ebf0',
+    'text-2': '#959eab',
+    'text-3': '#5f6875',
+    'bubble-in': '#202429',
+    danger: '#ff6b6b'
+  }
+}
+
 function readableOn(hex: string) {
   const n = parseInt(hex.replace('#', '').slice(0, 6), 16)
   const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
@@ -150,11 +173,11 @@ function readableOn(hex: string) {
 }
 
 let lastChrome = ''
-export function applyAppearance(a: Appearance, lite = false) {
+export function applyAppearance(a: Appearance, lite = false, telegram = false) {
   // lite mode: no acrylic window and no blur (the costliest thing on a PC without GPU acceleration)
   const glass = a.glass !== false && !lite
-  const t = themeOf(a.theme)
-  const accent = a.accent ?? t.accent
+  const t = telegram ? TELEGRAM_THEME : themeOf(a.theme)
+  const accent = telegram ? t.accent : (a.accent ?? t.accent)
   const root = document.documentElement
   for (const [k, v] of Object.entries(t.tokens)) root.style.setProperty('--' + k, v)
   root.style.setProperty('--accent', accent)
@@ -165,7 +188,7 @@ export function applyAppearance(a: Appearance, lite = false) {
   root.style.setProperty('--sidebar-w', a.sidebarWidth + 'px')
   root.style.colorScheme = t.scheme
   root.dataset.scheme = t.scheme
-  root.dataset.theme = t.id
+  root.dataset.theme = telegram ? 'telegram' : t.id
   root.dataset.density = a.density
   root.dataset.messages = a.messages
   root.dataset.pinned = a.pinned

@@ -1,6 +1,6 @@
 // What the app needs from a messaging account. WhatsApp (wa.ts) and Telegram (tg.ts) both implement it,
 // so everything above them (window, notifications, lock, renderer) doesn't care which one it is.
-import type { AccountKind, ChatAction, ConnState, FavSticker, Folder, PersonInfo, Reminder, ScheduledMsg, SharedItems, UiChat, UiMessage } from '@shared/types'
+import type { AccountKind, ChatAction, ConnState, FavSticker, Folder, PersonInfo, ReactorList, Reminder, ScheduledMsg, SharedItems, UiChat, UiMessage } from '@shared/types'
 import type { ChatRec } from './store'
 
 export type { AccountKind }
@@ -56,6 +56,8 @@ export interface ChatService {
   starredMessages(): UiMessage[]
   /** null = any emoji */
   reactionsFor(chatId: string): Promise<string[] | null>
+  reactors(chatId: string, msgId: string): Promise<ReactorList>
+  feed(beforeTs?: number): Promise<UiMessage[]>
   person(id: string, pushName?: string): Promise<PersonInfo>
   votePoll(chatId: string, msgId: string, options: number[]): Promise<void>
   sendPoll(chatId: string, name: string, options: string[], multi: boolean): Promise<void>

@@ -44,6 +44,10 @@ export interface State {
   starredOpen?: boolean
   /** "Criar figurinha" open (chatId: where "Salvar e enviar" sends it) */
   stickerMaker?: { chatId?: string }
+  /** "quem reagiu" card over a reaction chip */
+  reactorsPeek?: import('./components/Reactors').ReactorsPeek
+  /** Telegram: the channel feed is on screen (instead of a chat) */
+  feed?: boolean
   settingsOpen: boolean
   settingsTab?: string
   /** shared media/links/docs drawer open for the active chat */
@@ -151,9 +155,12 @@ export function toast(text: string, action?: { label: string; onClick: () => voi
   setState({ toast: { text, id: Date.now(), action } })
 }
 
+/** messages arriving for any chat, open or not (the Telegram channel feed listens) */
+export const msgWatchers = new Set<(chatId: string, messages: UiMessage[], removed?: string[]) => void>()
+
 export async function openChat(id: string | null, opts?: { keepMedia?: boolean }) {
   const switching = id !== state.active
-  setState({ active: id, replyTo: undefined, editing: undefined, ...(switching && !opts?.keepMedia ? { mediaOpen: false } : {}) })
+  setState({ active: id, replyTo: undefined, editing: undefined, ...(id ? { feed: false } : {}), ...(switching && !opts?.keepMedia ? { mediaOpen: false } : {}) })
   zap.setActiveChat(id)
   if (!id) return
   void zap.read(id).catch(() => {})
@@ -240,6 +247,7 @@ export function handleEvent(ev: MainEvent) {
       break
     }
     case 'msgs': {
+      for (const fn of msgWatchers) fn(ev.chatId, ev.messages)
       const t = state.threads[ev.chatId]
       if (!t) break
       // a new message also means that person stopped typing
@@ -249,6 +257,7 @@ export function handleEvent(ev: MainEvent) {
       break
     }
     case 'msgsRemoved': {
+      for (const fn of msgWatchers) fn(ev.chatId, [], ev.ids)
       const t = state.threads[ev.chatId]
       if (!t) break
       const ids = new Set(ev.ids)

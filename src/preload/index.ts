@@ -44,6 +44,8 @@ const api: ZapApi = {
   starMessage: inv('starMessage') as ZapApi['starMessage'],
   starred: inv('starred') as ZapApi['starred'],
   reactionsFor: inv('reactionsFor') as ZapApi['reactionsFor'],
+  reactors: inv('reactors') as ZapApi['reactors'],
+  feed: inv('feed') as ZapApi['feed'],
   person: inv('person') as ZapApi['person'],
   votePoll: inv('votePoll') as ZapApi['votePoll'],
   sendPoll: inv('sendPoll') as ZapApi['sendPoll'],

@@ -33,7 +33,7 @@ import makeWASocket, {
   type WAMessageKey,
   type WASocket
 } from 'baileys'
-import type { ChatAction, ConnState, FavSticker, MainEvent, PersonInfo, Reminder, ScheduledMsg, SharedItems, SharedLink, UiChat, UiMessage } from '@shared/types'
+import type { ChatAction, ConnState, FavSticker, MainEvent, PersonInfo, ReactorList, Reminder, ScheduledMsg, SharedItems, SharedLink, UiChat, UiMessage } from '@shared/types'
 import { Store, tsOf, type ChatRec, type StickerRec } from './store'
 import { contentOf, encryptPollVote, extractUrls, isCiphertext, isInvisible, isRevokeStub, pollCreationOf, pollOptionHash, previewOf, putPollVote, stickerIdOf, stubTextOf, toUi, unwrapEdit, voicePreview } from './normalize'
 import { getLinkMeta } from './links'
@@ -2445,12 +2445,29 @@ export class WaService implements ChatService {
     this.store.markMeta()
   }
 
-  /** every starred message, newest first (the "Favoritas" panel) */
   /** WhatsApp takes any emoji as a reaction */
   async reactionsFor(): Promise<string[] | null> {
     return null
   }
 
+  /** names behind each reaction (WhatsApp sends who reacted with every reaction) */
+  async reactors(chatId: string, msgId: string): Promise<ReactorList> {
+    const m = this.store.getMessage(chatId, msgId)
+    if (!m) return { groups: [] }
+    const ui = this.uiMsg(chatId, m)
+    const groups = (ui.reactions ?? []).map((r) => ({
+      e: r.e,
+      who: [...r.by].sort((a, b) => (a === 'me' ? -1 : b === 'me' ? 1 : 0)).map((j) => (j === 'me' ? 'Você' : this.name(this.canon(j)) || j.split('@')[0]))
+    }))
+    return { groups }
+  }
+
+  /** the channel feed is a Telegram thing */
+  async feed(): Promise<UiMessage[]> {
+    return []
+  }
+
+  /** every starred message, newest first (the "Favoritas" panel) */
   starredMessages(): UiMessage[] {
     const idx = this.store.meta.starred ?? {}
     const out: UiMessage[] = []
